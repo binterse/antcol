@@ -1,0 +1,371 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Windows.Forms;
+using System.Collections.Generic;
+
+namespace Antcol {
+internal sealed class Overlay : Form {
+    readonly Scene scene;
+    readonly Colony world;
+    readonly WeatherService weather;
+    readonly TextBox query=new TextBox();
+    readonly Dictionary<string,RectangleF> hits=new Dictionary<string,RectangleF>();
+    Bitmap thumbs;
+    readonly Font regular=new Font("Segoe UI",15,FontStyle.Regular,GraphicsUnit.Pixel);
+    readonly Font small=new Font("Segoe UI",13,FontStyle.Regular,GraphicsUnit.Pixel);
+    readonly Font demi=new Font("Segoe UI Semibold",16,FontStyle.Regular,GraphicsUnit.Pixel);
+    readonly Font title=new Font("Segoe UI Semibold",24,FontStyle.Regular,GraphicsUnit.Pixel);
+    readonly Font symbol=new Font("Segoe MDL2 Assets",20,FontStyle.Regular,GraphicsUnit.Pixel);
+    static readonly Color Ink=Color.FromArgb(21,32,28),Light=Color.FromArgb(250,250,242);
+    static readonly Color Dim=Color.FromArgb(191,203,191),Green=Color.FromArgb(218,244,142);
+    static readonly Color Tile=Color.FromArgb(53,66,59),Border=Color.FromArgb(62,239,253,215);
+    static readonly Color Glass=Color.FromArgb(235,20,30,26),Panel=Color.FromArgb(249,24,35,30);
+    string tool="",hover="",message="",lookup="";
+    int journal,request;
+    double until;
+    bool locationMode,consent,searching;
+    Place[] options=new Place[0];
+    PointF mouse;
+    IntPtr previous;
+    internal Action Changed;
+    internal Action Hidden;
+    internal string Warning="";
+    internal bool RequestPending {get{return searching;}}
+    internal Overlay(Colony c,Scene view,WeatherService service){
+        world=c;scene=view;weather=service;locationMode=c.Local;
+        Text="Antcol";FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
+        ShowInTaskbar=false;KeyPreview=true;BackColor=Ink;DoubleBuffered=true;
+        AutoScaleMode=AutoScaleMode.None;
+        query.BorderStyle=BorderStyle.None;query.BackColor=Tile;query.ForeColor=Light;
+        query.Visible=false;query.MaxLength=80;
+        query.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;FindPlace();}};
+        Controls.Add(query);
+    }
+    protected override void Dispose(bool disposing){
+        if(disposing){
+            if(thumbs!=null)thumbs.Dispose();
+            regular.Dispose();small.Dispose();demi.Dispose();title.Dispose();symbol.Dispose();
+            if(query.Font!=Control.DefaultFont)query.Font.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+    internal void Open(string chosen,IntPtr last){
+        previous=last;Bounds=Screen.PrimaryScreen.Bounds;
+        tool=chosen;locationMode=world.Local;journal=0;
+        Show();Bounds=Screen.PrimaryScreen.Bounds;
+        Activate();Shell.SetForegroundWindow(Handle);
+        InputState();Invalidate();
+    }
+    protected override void OnFormClosing(FormClosingEventArgs e){
+        if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;LeaveView();return;}
+        base.OnFormClosing(e);
+    }
+    internal void LeaveView(){
+        request++;searching=false;consent=false;lookup="";options=new Place[0];
+        // Transfer focus while this process still owns it, before hiding the form.
+        if(Shell.GetForegroundWindow()==Handle&&previous!=IntPtr.Zero&&Shell.IsWindowVisible(previous)&&!Shell.IsIconic(previous))Shell.SetForegroundWindow(previous);
+        Hide();query.Visible=false;tool="";hover="";
+        if(Hidden!=null)Hidden();
+    }
+    protected override void OnKeyDown(KeyEventArgs e){
+        if(e.KeyCode==Keys.Escape){e.Handled=true;e.SuppressKeyPress=true;LeaveView();return;}
+        base.OnKeyDown(e);
+    }
+    internal void InputState(){
+        bool visible=tool=="env"&&locationMode&&!consent;
+        if(visible){
+            float sx=ClientSize.Width/1600f,sy=ClientSize.Height/900f;
+            query.SetBounds((int)(1179*sx),(int)(444*sy),(int)(217*sx),(int)(26*sy));
+            Font f=query.Font;query.Font=new Font("Segoe UI",16*sy,FontStyle.Regular,GraphicsUnit.Pixel);
+            if(f!=Control.DefaultFont)f.Dispose();
+        }
+        query.Visible=visible;
+    }
+    static GraphicsPath Round(float x,float y,float w,float h,float r){
+        var p=new GraphicsPath();
+        p.AddArc(x,y,2*r,2*r,180,90);p.AddArc(x+w-2*r,y,2*r,2*r,270,90);
+        p.AddArc(x+w-2*r,y+h-2*r,2*r,2*r,0,90);p.AddArc(x,y+h-2*r,2*r,2*r,90,90);
+        p.CloseFigure();return p;
+    }
+    static void Box(Graphics g,float x,float y,float w,float h,float r,Color fill,bool line=false){
+        using(var path=Round(x,y,w,h,r))using(var b=new SolidBrush(fill)){
+            g.FillPath(b,path);if(line)using(var pen=new Pen(Border,1))g.DrawPath(pen,path);
+        }
+    }
+    static void Label(Graphics g,string s,Font f,Color color,float x,float y,float w,float h,bool center=false){
+        using(var b=new SolidBrush(color))using(var fmt=new StringFormat(StringFormat.GenericTypographic)){
+            fmt.Alignment=center?StringAlignment.Center:StringAlignment.Near;
+            fmt.LineAlignment=StringAlignment.Center;fmt.Trimming=StringTrimming.EllipsisCharacter;
+            fmt.FormatFlags=StringFormatFlags.NoWrap;
+            g.DrawString(s,f,b,new RectangleF(x,y,w,h),fmt);
+        }
+    }
+    void Small(Graphics g,string s,int x,int y,int w){Label(g,s,small,Dim,x,y,w,23);}
+    void Hit(string id,float x,float y,float w,float h){hits[id]=new RectangleF(x,y,w,h);}
+    void Button(Graphics g,string id,string s,int x,int y,int w,int h,bool active=false,string glyph=""){
+        Hit(id,x,y,w,h);
+        Color ink=active?Ink:Light;
+        Box(g,x,y,w,h,Math.Min(13,h/2),active?Green:hover==id?Color.FromArgb(78,93,78):Tile);
+        if(glyph!="")Label(g,glyph,symbol,ink,x+7,y,31,h,true);
+        Label(g,s,regular,ink,x+(glyph==""?0:30),y,w-(glyph==""?0:34),h,true);
+    }
+    static void ToolIcon(Graphics g,int index,int x,int y,Color color){
+        var state=g.Save();g.TranslateTransform(x,y);
+        using(var p=new Pen(color,1.75f)){
+            p.LineJoin=LineJoin.Round;p.StartCap=LineCap.Round;p.EndCap=LineCap.Round;
+            if(index==0){
+                g.DrawLine(p,-7,8,6,-6);
+                for(int i=0;i<3;i++){
+                    int k=3*i-4;
+                    g.DrawBezier(p,k,-k,k-4,-k-1,k-5,-k-4,k-4,-k-7);
+                    g.DrawBezier(p,k,-k,k+1,-k+4,k+4,-k+4,k+7,-k+3);
+                }
+                g.DrawBezier(p,3,-3,3,-8,6,-9,9,-9);g.DrawBezier(p,9,-9,9,-5,7,-4,3,-3);
+            }else if(index==1){
+                g.DrawBezier(p,0,-5,-9,-14,-16,-2,0,9);
+                g.DrawBezier(p,0,-5,9,-14,16,-2,0,9);
+                g.DrawLine(p,0,-3,0,3);g.DrawLine(p,-3,0,3,0);
+            }else if(index==2){
+                g.DrawBezier(p,-7,6,-14,-10,2,-5,9,-10);
+                g.DrawBezier(p,9,-10,10,5,5,10,-7,6);
+                g.DrawLine(p,-10,10,3,-3);
+            }else{
+                using(var book=Round(-8,-10,16,20,3))g.DrawPath(p,book);
+                g.DrawLine(p,-4,-10,-4,10);g.DrawLine(p,-1,-5,4,-5);g.DrawLine(p,-1,-1,3,-1);
+            }
+        }
+        g.Restore(state);
+    }
+    void Info(string text){message=text;until=Shell.AwakeSeconds+3.6;}
+    protected override void OnPaintBackground(PaintEventArgs e){}
+    protected override void OnPaint(PaintEventArgs e){Render(e.Graphics,ClientSize);}
+    internal void Render(Graphics g,Size size){
+        scene.Draw(g,world,size);
+        g.SmoothingMode=SmoothingMode.AntiAlias;g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
+        g.ScaleTransform(size.Width/1600f,size.Height/900f);hits.Clear();
+        var c=world;
+        Box(g,32,28,454,62,24,Glass,true);
+        Mark.Draw(g,66,59,32,Green);
+        Label(g,"Antcol",title,Light,94,26,98,62);
+        using(var bar=new Pen(Border))g.DrawLine(bar,186,46,186,72);
+        Label(g,c.Workers.Count+" workers",demi,Light,207,27,105,62);
+        Label(g,c.Rooms+" rooms",regular,Dim,318,27,71,62);
+        Label(g,(int)c.Food+" food",regular,Dim,393,27,86,62);
+        Box(g,1172,28,322,62,24,hover=="envTop"?Tile:Glass,true);
+        Hit("envTop",1172,28,322,62);
+        string icon=c.Weather==Sky.Snow?"\uE9C8":c.Rain?"\uE9C4":c.Night?"\uE708":c.Weather==Sky.Cloud?"\uE753":"\uE706";
+        Label(g,icon,symbol,Green,1186,28,37,62,true);
+        string source=c.Local?c.Place:Colony.Biomes[c.Biome];
+        string sky=c.Night&&c.Weather==Sky.Sun?"Clear":Colony.Weathers[(int)c.Weather];
+        string conditions=sky+"  "+c.Temperature+"°C"+(c.Stale?" *":"");
+        if(source.Length+conditions.Length>22){
+            Label(g,source,regular,Dim,1230,34,214,21);
+            Label(g,conditions,demi,Light,1230,54,214,25);
+        }else Label(g,source+"   ·   "+conditions,demi,Light,1230,27,220,62);
+        Label(g,"\uE70D",symbol,Dim,1452,28,25,62,true);
+        Hit("close",1507,28,61,62);
+        Box(g,1507,28,61,62,25,hover=="close"?Tile:Glass,true);
+        Label(g,"\uE711",symbol,Light,1507,28,61,62,true);
+        Box(g,526,797,548,73,28,Glass,true);
+        string[] names={"Feed","Help","Habitat","Journal"},ids={"food","help","env","log"};
+        for(int i=0;i<4;i++){
+            int x=538+i*130;
+            bool active=tool==ids[i];
+            Hit(ids[i],x,808,126,51);
+            if(active||hover==ids[i])Box(g,x,808,126,51,19,active?Green:Tile);
+            ToolIcon(g,i,x+27,833,active?Ink:Green);
+            Label(g,names[i],demi,active?Ink:Light,x+49,807,76,51);
+        }
+        if(tool=="food"){
+            float x=Math.Min(1580,Math.Max(20,mouse.X));
+            float y=Nest.SoilY(x);
+            using(var p=new Pen(Green,1.8f)){
+                g.DrawEllipse(p,x-14,y-14,28,28);g.DrawLine(p,x,y-18,x,y-43);
+            }
+            using(var brush=new SolidBrush(Green))g.FillEllipse(brush,x-3,y-3,6,6);
+        }
+        string note=tool=="food"?"Click above ground to drop a crumb":tool=="help"?
+            (c.Emergency==null?"All is quiet. You can still leave food.":c.Emergency.Risk.Work):
+            c.Emergency!=null?c.Emergency.Risk.Name+"  ·  Choose Help to intervene":
+            c.Paused?"Paused  ·  Resume in Habitat":Warning;
+        if(until>Shell.AwakeSeconds)note=message;
+        if(!String.IsNullOrEmpty(note)){
+            int width=(int)Math.Min(680,g.MeasureString(note,regular).Width+50);
+            Box(g,800-width/2,737,width,42,19,Glass,true);
+            Label(g,note,regular,Light,805-width/2,737,width-10,42,true);
+        }
+        if(tool=="env"||tool=="log"){
+            Box(g,1140,108,428,674,25,Panel,true);
+            Label(g,tool=="env"?"Habitat & weather":"Colony journal",title,Light,1166,126,321,42);
+            Hit("dismiss",1506,124,44,44);
+            Label(g,"\uE711",symbol,hover=="dismiss"?Green:Dim,1506,124,44,44,true);
+            if(tool=="env")EnvironmentPanel(g);
+            else Journal(g);
+        }
+        if(tool=="help"&&c.Emergency!=null){
+            var e=c.Emergency;
+            PointF pt=e.Room<0?new PointF(e.X,282):Nest.Room(e.Room);
+            Button(g,"assist",e.Helped?"Help on the way":c.Issue(Zone.Entry)?"Clear entrance":c.Issue(Zone.Flood)?"Divert water":"Help workers",
+              (int)pt.X-83,(int)pt.Y-66,166,43,!e.Helped);
+        }
+        g.ResetTransform();
+    }
+    void EnvironmentPanel(Graphics g){
+        var c=world;
+        Small(g,"LANDSCAPE",1166,179,340);
+        if(thumbs==null)thumbs=Terrain.Thumbnails();
+        for(int i=0;i<3;i++){
+            int x=1166+i*128;string key="biome"+i;
+            Hit(key,x,210,116,94);
+            Box(g,x,210,116,94,13,c.Biome==i?Green:hover==key?Color.FromArgb(70,87,74):Tile);
+            var state=g.Save();
+            using(var clip=Round(x+3,213,110,56,10))g.SetClip(clip);
+            g.DrawImage(thumbs,new Rectangle(x+3,213,110,56),i*116,0,116,60,GraphicsUnit.Pixel);g.Restore(state);
+            Label(g,Colony.Biomes[i],regular,c.Biome==i?Ink:Light,x,268,116,34,true);
+        }
+        Small(g,"WEATHER",1166,319,350);
+        Button(g,"sim","Simulated",1166,350,181,41,!locationMode);
+        Button(g,"live","Local weather",1357,350,181,41,locationMode);
+        if(locationMode)Places(g);
+        else{
+            for(int i=0;i<7;i++)Button(g,"sky"+i,Colony.Weathers[i],1166+96*(i%4),411+i/4*48,85,39,!c.Local&&(int)c.Weather==i);
+            Label(g,"Simulated weather works offline.",regular,Light,1167,524,362,26);
+            Small(g,"Weather affects plants, soil moisture and the",1167,558,366);
+            Small(g,"pace of work. Snow and water recede gradually.",1167,578,366);
+            if(c.Local)Small(g,"Choose a preset to disconnect local weather.",1167,618,366);
+        }
+        using(var bar=new Pen(Border))g.DrawLine(bar,1166,666,1539,666);
+        Button(g,"eco",c.Eco?"Eco mode on":"Eco mode off",1166,687,180,41,c.Eco);
+        Button(g,"pause",c.Paused?"Resume":"Pause",1357,687,181,41,false,c.Paused?"\uE768":"\uE769");
+        Small(g,"Eco mode reduces the wallpaper frame rate.",1166,735,373);
+    }
+    void Places(Graphics g){
+        if(consent){
+            Label(g,"Use your location once?",demi,Light,1166,409,375,33);
+            Small(g,"Antcol asks Windows for your location and rounds it",1166,455,372);
+            Small(g,"to two decimal places. This is saved locally and sent to",1166,478,372);
+            Small(g,"Open-Meteo for weather updates.",1166,501,372);
+            Button(g,"locate","Allow once",1166,546,180,40,true);
+            Button(g,"cancel","Cancel",1357,546,181,40);
+            return;
+        }
+        Small(g,"Which location should the colony follow?",1166,403,375);
+        Box(g,1166,434,245,42,11,Tile,true);
+        Button(g,"search","Search",1421,434,117,42,true);
+        if(options.Length>0){
+            for(int i=0;i<options.Length;i++)Button(g,"pick"+i,options[i].Label,1166,484+i*37,372,33);
+        }else{
+            Button(g,"stockholm","Stockholm",1166,488,162,39);
+            Button(g,"position","My location",1338,488,200,39,false,"\uE707");
+            var c=world;
+            string time=c.Updated==0?"":new DateTime(c.Updated,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+            string label=searching?"Searching …":lookup!=""?lookup:weather.Busy?"Updating weather …":
+                c.Local?(c.Stale?"Outdated  ·  ":"")+c.Place+"  ·  "+time:"Search for a town or use your location.";
+            Label(g,label,regular,Light,1166,539,376,25);
+            if(c.Local&&weather.Notice!="")Small(g,weather.Notice,1166,570,377);
+        }
+        Small(g,"Open-Meteo receives your query or approximate location.",1166,601,375);
+        Label(g,"Weather data by Open-Meteo  ↗",small,Green,1166,624,368,27);
+        Hit("source",1166,625,234,25);
+    }
+    void Journal(Graphics g){
+        var c=world;
+        Label(g,"Day "+(1+(int)c.Time/86400)+"     ·     "+c.Workers.Count+" workers     ·     "+c.Rooms+" rooms",demi,Green,1166,178,368,32);
+        Small(g,c.Emergency!=null?c.Emergency.Risk.Work:c.Building>=0?"Building  ·  "+Colony.Fix[c.Building]:
+              c.Cold>.55?"Winter rest in the lower chambers":c.Hungry>0?"Workers are searching for food":c.Rooms==Nest.Count?"Maintaining the nest":
+              "Digging a new chamber  ·  "+(int)(c.Dig*100)+" %",1166,215,377);
+        Small(g,c.Remember>=0?"Last major loss  ·  "+Colony.Risks[c.Remember].Name:
+              "Food  "+(int)c.Food+"     ·     Soil moisture  "+(int)(100*c.Wet)+"%     ·     Brood  "+(int)(c.Incubation*100)+" %",1166,237,377);
+        using(var line=new Pen(Border))g.DrawLine(line,1166,275,1539,275);
+        for(int i=0;i<5&&i+journal<c.History.Count;i++){
+            string[] item=c.History[i+journal].Split('|');
+            int y=294+i*81;Small(g,item[0],1166,y,365);
+            using(var b=new SolidBrush(Light))g.DrawString(item[1],regular,b,new RectangleF(1163,y+22,376,48));
+        }
+        if(journal>0)Button(g,"newer","Newer",1166,718,121,38);
+        if(journal+5<c.History.Count)Button(g,"older","Older",1416,718,121,38);
+    }
+    internal void SetTool(string id){tool=id;InputState();}
+    string Target(PointF p){
+        foreach(var pair in hits)if(pair.Value.Contains(p))return pair.Key;
+        return "";
+    }
+    PointF Here(MouseEventArgs e){return new PointF(e.X*1600f/ClientSize.Width,e.Y*900f/ClientSize.Height);}
+    protected override void OnMouseMove(MouseEventArgs e){
+        mouse=Here(e);hover=Target(mouse);Cursor=hover!=""?Cursors.Hand:tool=="food"?Cursors.Cross:Cursors.Default;
+        base.OnMouseMove(e);
+    }
+    protected override void OnMouseDown(MouseEventArgs e){
+        if(e.Button==MouseButtons.Right){Choose("dismiss",0,0);return;}
+        if(e.Button!=MouseButtons.Left)return;
+        var p=Here(e);Choose(Target(p),p.X,p.Y);
+    }
+    internal void Choose(string id,float x,float y){
+        var c=world;
+        until=0;
+        if(id=="close"){LeaveView();return;}
+        if(id!="search"&&id!="locate"&&id!="source"){request++;searching=false;lookup="";}
+        switch(id){
+            case "envTop":case "env":case "food":case "help":case "log":
+                if(id=="envTop")id="env";
+                tool=tool==id?"":id;journal=0;consent=false;options=new Place[0];locationMode=c.Local;break;
+            case "dismiss":tool="";break;
+            case "assist":if(c.Help())Info("You sped up the rescue.");break;
+            case "eco":c.Eco=!c.Eco;break;
+            case "pause":c.Paused=!c.Paused;break;
+            case "live":locationMode=true;consent=false;break;
+            case "sim":locationMode=false;consent=false;break;
+            case "stockholm":SelectPlace(new Place{name="Stockholm",latitude=59.33,longitude=18.07});break;
+            case "position":consent=true;break;
+            case "cancel":consent=false;break;
+            case "locate":Locate();break;
+            case "search":FindPlace();break;
+            case "source":
+                try{System.Diagnostics.Process.Start("https://open-meteo.com/");}catch(Exception){Info("open-meteo.com");}
+                break;
+            case "newer":journal=Math.Max(0,journal-5);break;
+            case "older":journal+=5;break;
+            case "":
+                if(tool=="food"){
+                    if(y>96&&y<364){
+                        if(c.Drop((int)x,true))Info("Crumb placed. Follow the workers home.");
+                        else Info("The surface is full of food right now.");
+                    }else Info("Click in the landscape above the tunnels.");
+                }else if(x<1140||y<108||y>782)tool="";
+                break;
+            default:
+                int i=id[id.Length-1]-'0';
+                if(id.StartsWith("biome"))c.Biome=i;
+                if(id.StartsWith("sky"))weather.Offline(c,(Sky)i);
+                if(id.StartsWith("pick")&&i<options.Length)SelectPlace(options[i]);
+                break;
+        }
+        InputState();Invalidate();
+        if(Changed!=null)Changed();
+    }
+    void SelectPlace(Place p){
+        lookup="";options=new Place[0];query.Clear();weather.Use(world,p);
+    }
+    async void FindPlace(){
+        if(query.Text.Trim().Length<2){lookup="Enter at least two letters.";return;}
+        int token=++request;searching=true;options=new Place[0];
+        try{
+            var results=await WeatherService.Search(query.Text);
+            if(request!=token)return;
+            options=results;lookup=results.Length==0?"No matches. Try another location.":"";
+        }catch(Exception){if(request==token)lookup="Search failed. Try again.";}
+        finally{if(request==token)searching=false;}
+    }
+    async void Locate(){
+        consent=false;searching=true;
+        int token=++request;
+        try{
+            Place result=await WeatherService.Locate();
+            if(token==request){SelectPlace(result);if(Changed!=null)Changed();}
+        }catch(Exception){if(token==request)lookup="Location unavailable. Search for a town.";}
+        finally{if(request==token)searching=false;}
+    }
+}
+}

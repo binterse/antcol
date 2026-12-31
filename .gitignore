@@ -1,0 +1,25 @@
+# Only project sources and the selected runtime assets belong in version control.
+*
+!/.gitignore
+!/.gitattributes
+!/LICENSE
+!/README.md
+!/build.ps1
+!/app.manifest
+!/src/
+!/src/*.cs
+!/tests/
+!/tests/*.cs
+!/assets/
+!/assets/landscape.png
+!/assets/winter.png
+!/assets/meadow.png
+!/assets/moss.png
+!/assets/dune.png
+!/assets/ant.ico
+!/docs/
+!/docs/*.md
+!/docs/preview.jpg
+!/.github/
+!/.github/workflows/
+!/.github/workflows/*.yml
