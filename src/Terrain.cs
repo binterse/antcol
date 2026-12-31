@@ -6,7 +6,7 @@ using System.Reflection;
 
 namespace Antcol {
 internal sealed class Terrain : IDisposable {
-    const int Width=1600,Height=900,Left=384,Top=269,W=835,H=565;
+    const int Width=1600,Height=900,Left=86,Top=269,W=1428,H=565;
     static readonly string[] Files={"meadow.png","moss.png","dune.png"};
     static readonly int[] Start={1,316,629}, End={283,588,900}, Soil={331,286,308};
     internal Bitmap Image;

@@ -5,7 +5,7 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
 namespace Antcol {
-internal sealed class Scene : IDisposable {
+internal sealed partial class Scene : IDisposable {
     readonly Terrain earth=new Terrain();
     Bitmap frame;
     readonly SolidBrush shadow=new SolidBrush(Color.FromArgb(95,18,8,2));
@@ -47,15 +47,17 @@ internal sealed class Scene : IDisposable {
             }finally{g.ReleaseHdc(dc);}
         }finally{b.UnlockBits(bits);}
     }
-    internal void Draw(Graphics g,Colony c,Size size){
+    internal void Draw(Graphics g,Colony c,Size size,PointF offset=default(PointF)){
         if(frame==null)frame=new Bitmap(1600,900,PixelFormat.Format32bppPArgb);
         using(Graphics layer=Graphics.FromImage(frame)){
             layer.DrawImageUnscaled(earth.Get(c),0,0);
             layer.SmoothingMode=SmoothingMode.AntiAlias;
+            Banks(layer,c);
             Atmosphere(layer,c);
             Stock(layer,c);
-            if(c.Emergency!=null)Damage(layer,c);
-            foreach(var a in c.Workers)Worker(layer,c,a);
+            foreach(var a in c.Workers)if(a.Post==0)Worker(layer,c,a);
+            if(c.Emergency!=null)Damage(layer,c,offset);
+            foreach(var a in c.Workers)if(a.Post!=0)Worker(layer,c,a);
         }
         Present(g,frame,size);
     }
@@ -71,11 +73,7 @@ internal sealed class Scene : IDisposable {
             if(c.Rain)Tint(g,Color.FromArgb(24,16,30,44),900);
         }
         if(c.Weather==Sky.Heat)Tint(g,Color.FromArgb(48,252,159,30),292);
-        if(c.Night){
-            using(var b=new LinearGradientBrush(new Rectangle(0,0,1600,380),Color.FromArgb(220,7,18,48),Color.FromArgb(110,9,16,25),90f))
-                g.FillRectangle(b,0,0,1600,379);
-            Tint(g,Color.FromArgb(37,6,9,20),900);
-        }
+        Twilight(g,c);
         if(c.Rain){
             using(var rain=new Pen(Color.FromArgb(115,212,234,245),.85f)){
                 g.SetClip(new Rectangle(0,0,1600,Nest.Ground));
@@ -133,17 +131,45 @@ internal sealed class Scene : IDisposable {
             g.FillEllipse(shine,x-1,y-2,2,1);
         }
     }
+    void Banks(Graphics g,Colony c){
+        if(c.EastBank+c.WestBank<.1)return;
+        using(var clay=new SolidBrush(Color.FromArgb(153,99,57)))
+        using(var sand=new SolidBrush(Color.FromArgb(201,147,90))){
+            for(int x=751;x<=849;x+=2){
+                float y=c.Surface(x),h=Nest.SoilY(x)-y;
+                if(h<.1f)continue;
+                g.FillRectangle(dirt,x-1,y,3,h+3);
+                for(int j=0;j<h;j+=3){
+                    int k=(x*73+j*37)%17;
+                    g.FillEllipse(k<3?sand:k<11?clay:dirt,x-1+k%2,y+j+k%3-1,3,2.6f);
+                }
+            }
+        }
+    }
     void Stock(Graphics g,Colony c){
         int qty=Math.Min(38,(int)(c.Food*.55));
         bool split=c.Protected(Zone.Store);
         Pile(g,Nest.Room(0),split?qty/2:qty,false);
         if(split)Pile(g,Nest.Room(2),qty/2,false);
-        Pile(g,Nest.Room(c.Brood),(int)(c.Incubation*9)+7,true);
+        for(int i=1;i<=6;i++)if(c.BroodStock[i]>0)Pile(g,Nest.Room(i),c.BroodStock[i],true);
         PointF queen=Nest.Room(3);
         Ant(g,queen.X-6,queen.Y+7,2,1.64f,Math.Sin(c.Time*1.25),0,true);
         foreach(var m in c.Meals){
-            float y=Nest.SoilY(m.X);
+            if(m.Source==3){
+                PointF p=m.Route>=0?Nest.Room(m.Route):new PointF(m.X,c.Surface(m.X)-3);
+                float span=Math.Min(18,3+m.Units*.75f);
+                g.FillEllipse(shadow,p.X-span,p.Y-2,span*2,7);
+                for(int i=0;i<m.Units;i++){
+                    float u=p.X+(float)Math.Cos(i*2.4)*span*.8f,v=p.Y-i%3*2;
+                    g.FillEllipse(Brushes.Sienna,u-3,v-2,6,5);
+                    g.FillEllipse(Brushes.Bisque,u-2,v-2,3,2);
+                }
+                continue;
+            }
+            float y=c.Surface(m.X);
             g.FillEllipse(shadow,m.X-10,y+1,19,4);
+            if(m.Source==1){Honeydew(g,c,m,y);continue;}
+            if(m.Source==2){Beetle(g,m.X,y-4,.55f+.06f*m.Units);continue;}
             for(int i=0;i<m.Units*2;i++){
                 float x=m.X+(i*7%13)-6,u=y-i/4*3;
                 g.FillEllipse(dirt,x-2,u-1,6,5);g.FillEllipse(crumb,x-2,u-2,5,4);
@@ -159,10 +185,13 @@ internal sealed class Scene : IDisposable {
             using(var pen=new Pen(Color.FromArgb(120,69,67,23),2))g.DrawArc(pen,485,274,147,15,0,180);
         }
     }
-    void Damage(Graphics g,Colony c){
+    void Damage(Graphics g,Colony c,PointF offset){
         var e=c.Emergency;
-        PointF p=e.Room<0?new PointF(e.X,282):Nest.Room(e.Room);
+        PointF p=e.Site(c);
+        p.X+=offset.X;p.Y+=offset.Y;
+        if(e.Flinch>0)p.Y-=(float)Math.Sin(e.Flinch*9)*5;
         float amount=(float)(e.Remaining/e.Duration);
+        if(Visitor(g,c,e,p,amount))return;
         switch(e.Risk.Area){
             case Zone.Entry:
                 using(var leaf=new SolidBrush(e.Kind==14?Color.LightBlue:Color.FromArgb(124,87,28))){
@@ -184,19 +213,44 @@ internal sealed class Scene : IDisposable {
         }
     }
     void Worker(Graphics g,Colony c,Worker a){
-        PointF p=a.At(a.D),l=a.At(a.D-3),r=a.At(a.D+3);
+        PointF p=c.Position(a,a.D),l=c.Position(a,a.D-3),r=c.Position(a,a.D+3);
+        if(c.OnPost(a)){
+            var e=c.Emergency;
+            PointF site=e.Site(c);
+            float thrust=(float)Math.Sin(c.Time*6+a.Post)*2;
+            if(e.Room>=0){
+                double angle=(a.Post-1)*Math.PI*.25;
+                p.X=site.X+(float)Math.Cos(angle)*(19-thrust);
+                p.Y=site.Y+(float)Math.Sin(angle)*(12-thrust);
+            }else{
+                p.X+=Math.Sign(site.X-p.X)*thrust;
+                p.Y-=((a.Post-1)/2)%2*6;
+            }
+            Ant(g,p.X,p.Y,(float)(180/Math.PI*Math.Atan2(site.Y-p.Y,site.X-p.X)),1.18f,thrust*.5,0,false,true);
+            return;
+        }
+        if(a.Stranded){
+            float radius=7+(float)Math.Sin(c.Time*4+a.Id);
+            using(var alarm=new Pen(Color.FromArgb(199,255,162,71),1.2f))
+                g.DrawEllipse(alarm,p.X-radius,p.Y-radius,2*radius,2*radius);
+        }
         double turn=Math.Atan2((r.Y-l.Y)*a.Direction,(r.X-l.X)*a.Direction);
+        if(a.Load==4 && a.Wait>0 && a.Route>=0){
+            double push=Math.Sin(12*c.Time+a.Id);
+            p.X+=(float)(push*Math.Cos(turn));p.Y+=(float)(push*Math.Sin(turn));
+            turn+=.15*push;
+        }
         float lane=(a.Id%3-1)*1.36f;
         p.X-=(float)Math.Sin(turn)*lane;p.Y+=(float)Math.Cos(turn)*lane;
-        if(a.Route>=0&&a.Route<c.Rooms){
+        if(a.Route>=0&&a.Route<c.Rooms&&!a.Stranded){
             float factor=(float)Colony.Unit((a.D-a.End+24)/24);
-            p.Y+=factor*(a.Id%3*3+1);
-            if(a.Wait>0)p.X+=factor*(a.Id%6-3)*1.85f;
+            p.Y+=factor*(a.Id*17%19-9);
+            p.X+=factor*(a.Id*11%41-20);
         }
-        Ant(g,p.X,p.Y,(float)(turn*180/Math.PI),.90f+.034f*(a.Id%4),
-          a.Stranded?0:Math.Sin(a.Gait),a.Load,false);
+        Ant(g,p.X,p.Y,(float)(turn*180/Math.PI),a.Soldier?1.18f:.90f+.034f*(a.Id%4),
+          a.Stranded||a.Wait>0?0:Math.Sin(a.Gait),a.Load,false,a.Soldier);
     }
-    void Ant(Graphics g,float x,float y,float angle,float scale,double stride,int load,bool queen){
+    void Ant(Graphics g,float x,float y,float angle,float scale,double stride,int load,bool queen,bool soldier=false){
         g.TranslateTransform(x,y);g.RotateTransform(angle);
         g.ScaleTransform(scale,Math.Abs(angle)>90?-scale:scale);
         g.FillEllipse(shadow,-5,1,10,2.4f);
@@ -213,8 +267,16 @@ internal sealed class Scene : IDisposable {
         g.FillEllipse(body,2.1f,-1.6f,2.85f,3);
         g.FillEllipse(shine,-4.2f,-1.1f,1.7f,.63f);g.FillEllipse(shine,2.8f,-1.2f,1.1f,.77f);
         g.DrawLine(legs,4,-.4f,5.6f,-2.16f);g.DrawLine(legs,4,.4f,6.1f,1.5f);
+        if(soldier){
+            g.FillEllipse(body,1.3f,-2.85f,5.9f,5.7f);
+            g.FillEllipse(Brushes.Chocolate,1.8f,-2.35f,4.8f,4.7f);
+            g.FillEllipse(Brushes.SandyBrown,2.4f,-1.7f,2.2f,1.15f);
+            float gape=1.5f+(float)stride*.5f;
+            g.DrawLine(legs,6,-1,8,-gape);g.DrawLine(legs,6,1,8,gape);
+            g.DrawLine(legs,8,-gape,8.6f,-.5f);g.DrawLine(legs,8,gape,8.6f,.5f);
+        }
         if(load!=0){
-            g.FillEllipse(load==1?crumb:load==3?eggs:dirt,4.4f,-3.3f,4.1f,3.5f);
+            g.FillEllipse(load==1?crumb:load==3?eggs:dirt,4.4f,-3.3f,load==3?5.8f:4.1f,3.5f);
             g.FillEllipse(shine,5,-2.8f,1.4f,.9f);
         }
         g.ResetTransform();

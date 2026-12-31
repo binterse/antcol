@@ -6,7 +6,11 @@ namespace Antcol {
 public enum Sky { Sun, Cloud, Rain, Storm, Wind, Heat, Snow }
 
 public class Crumb {
-    public int Id, X, Units;
+    public int Id, X, Units,Source;
+    // Zero for surface finds, otherwise the one-based room of a carcass.
+    public int Chamber;
+    internal int Route {get{return Chamber-1;}}
+    internal int Claims;
     public bool Gift;
     public double Age,Trail;
 }
@@ -14,7 +18,10 @@ public class Worker {
     public int Id, Route, Goal, Seek, Load;
     public double D, Wait, Lifetime, Gait;
     public int TargetX, Exit, Direction=1;
-    public bool Stranded;
+    public bool Stranded,CarryingGift;
+    public bool Soldier;
+    public int Post;
+    internal bool Nurse {get{return !Soldier && Id%5==2;}}
     internal PointF At(double dist) {
         if(Route>=0)return Nest.At(Nest.Paths[Route],dist);
         PointF[] road=Exit==0?Nest.Exit:Nest.Spare;
@@ -30,7 +37,8 @@ public class Worker {
 }
 
 public partial class Colony {
-    public const int Limit=88;
+    public const int Limit=384;
+    public double NurseryHours;
     internal static readonly string[] Biomes={"Meadow","Woodland","Dunes"};
     internal static readonly string[] Weathers={"Sun","Overcast","Rain","Downpour","Wind","Heat","Snow"};
     public int Version=1,Biome,Rooms=5,Serial,Rebuilt,Delivered;
@@ -53,6 +61,7 @@ public partial class Colony {
     internal static double Unit(double v){return Math.Max(0,Math.Min(1,v));}
     internal static Colony Create(uint seed){
         var c=new Colony{Seed=seed==0?1:seed};
+        c.PrepareNursery();
         c.Log("The queen has settled beneath the meadow.");
         for(int i=0;i<24;i++){
             var w=c.Hatch();
@@ -67,10 +76,14 @@ public partial class Colony {
     }
     Worker Hatch(){
         Worker a=new Worker{Id=++Serial,Route=1,Goal=1,Lifetime=86400*(7+Rand()*13),Gait=Rand()*10};
+        a.Soldier=Soldiers<(Workers.Count+1)/10;
+        a.Route=a.Goal=Brood;
         a.D=a.End-4;Workers.Add(a);return a;
     }
+    internal int Day {get{return 1+(int)((Time+21600)/86400);}}
+    internal int Hour {get{return ((int)(Time/3600)+6)%24;}}
     internal void Log(string s){
-        History.Insert(0,String.Format("Day {0}  ·  {1:00}:{2:00}|{3}",1+(int)Time/86400,(int)Time/3600%24,(int)Time/60%60,s));
+        History.Insert(0,String.Format("Day {0}  ·  {1:00}:{2:00}|{3}",Day,Hour,(int)Time/60%60,s));
         if(History.Count>48)History.RemoveAt(History.Count-1);
     }
     internal void SetSky(Sky sky){
@@ -83,18 +96,23 @@ public partial class Colony {
         Weather=sky;Temperature=temp;Wind=wind;
     }
     internal bool Rain {get{return Weather==Sky.Storm||Weather==Sky.Rain;}}
+    internal bool Mild {get{return Temperature>=16&&Temperature<=27&&!Rain&&Wind<7;}}
+    internal bool Dark {get{return Local?Night:Hour>=20||Hour<5;}}
     internal int Brood {get{return Water>.08||Issue(Zone.Flood)?1:(Cold>.5||Issue(Zone.Heat)||Protected(Zone.Heat)?Math.Min(6,Rooms-1):2);}}
-    internal int Capacity {get{return Math.Min(Limit,12+Rooms*4);}}
+    internal int Capacity {get{return Math.Min(Limit,8+Rooms*8+(int)Math.Ceiling(4*Rooms*Unit(NurseryHours/24)));}}
     internal int Tip {get{return Math.Min(Rooms,Nest.Count-1);}}
     internal double Cut {get{return Nest.Fork[Tip]+(Nest.Paths[Tip].Length-1-Nest.Fork[Tip])*Unit(Dig/.82);}}
-    internal bool Drop(int x,bool gift){
+    internal bool Drop(int x,bool gift,int source=0){
         if(Meals.Count>=12)return false;
         Crumb m=new Crumb{Id=++Serial,X=Math.Max(20,Math.Min(x,1580)),Units=gift?5:3,Gift=gift};
+        m.Source=source;
+        if(source==1)m.Units=6;
+        if(source==2)m.Units=8;
         Meals.Add(m);
         if(gift)for(int j=0;j<3;j++){
             Worker best=null;double cost=double.MaxValue;
             foreach(Worker w in Workers){
-                if(w.Load!=0||w.Stranded||w.Seek==m.Id||w.Seek!=0&&IsGift(w.Seek))continue;
+                if(w.Load!=0||w.Stranded||w.Soldier||w.Seek==m.Id||w.Seek!=0&&IsGift(w.Seek))continue;
                 double d=w.D;
                 if(w.Route<0&&Math.Sign(m.X-800)==Math.Sign(w.TargetX-800))d=-w.D;
                 if(d<cost){best=w;cost=d;}
@@ -106,7 +124,12 @@ public partial class Colony {
     }
     bool IsGift(int id){foreach(var m in Meals)if(m.Id==id)return m.Gift;return false;}
     void Dispatch(Worker a,Crumb m){
+        if(a.Seek!=m.Id){
+            ReleaseClaim(a);
+            m.Claims++;
+        }
         a.Seek=m.Id;a.Wait=0;
+        if(m.Route>=0){a.Goal=m.Route;return;}
         if(a.Route<0){
             int start=a.Exit==0?800:881;
             if(Math.Sign(a.TargetX-start)!=Math.Sign(m.X-start) || a.D>Math.Abs(m.X-start)+Nest.Exit.Length-1){
@@ -115,39 +138,49 @@ public partial class Colony {
         }
         a.Goal=-1;a.TargetX=m.X;
     }
+    void ReleaseClaim(Worker a){
+        if(a.Seek!=0)foreach(var m in Meals)if(m.Id==a.Seek)m.Claims--;
+        a.Seek=0;
+    }
     void Assign(Worker a){
         if(a.Seek>0){
             foreach(var m in Meals)if(m.Id==a.Seek){Dispatch(a,m);return;}
             a.Seek=0;
         }
-        if(Emergency!=null && a.Id%3!=0){
+        if(a.Soldier&&(Workers.Count>10||a.Post!=0)){Guard(a);return;}
+        if(Emergency!=null && !Emergency.Fighting && a.Id%3!=0){
             a.Goal=Emergency.Room;
+            if(a.Goal<0 && a.Route<0 && a.TargetX!=Emergency.X){
+                // Return to the junction before taking the alarm trail.
+                a.Goal=2;return;
+            }
             if(a.Goal<0)a.TargetX=Emergency.X;
             if(a.Route==a.Goal){
-                a.Load=Issue(Zone.Flood)||Issue(Zone.Heat)?3:2;
-                a.Goal=a.Load==3?Brood:(a.Route<0?2:-1);
+                RescueVisit(a);
+                if(MoveEgg(a))return;
+                a.Load=2;
+                a.Goal=a.Route<0?2:-1;
                 if(a.Goal<0)a.TargetX=806+Roll(23);
             }
             return;
         }
-        if(!Blocked && Meals.Count>0){
+        if((a.Nurse||Workers.Count<=10||BroodStock[Brood]==0) && Food>1 && NurseTask(a))return;
+        if(Meals.Count>0){
             bool scout=a.Id%3==0||Workers.Count<5||Food<10||Rand()<.1;
             Crumb found=null;
             foreach(var m in Meals){
+                if(m.Claims>=m.Units || (Blocked&&m.Route<0))continue;
                 if(!scout && (m.Trail<=0 || Rand()>m.Trail))continue;
-                int claims=0;foreach(var w in Workers)if(w.Seek==m.Id)claims++;
-                if(claims>=m.Units)continue;
                 if(found==null||m.Gift&&!found.Gift||m.Gift==found.Gift&&m.Trail>found.Trail)found=m;
             }
             if(found!=null){Dispatch(a,found);return;}
         }
         if(CanDig && (a.Id%6==1 || Rand()<.035)){a.Goal=Rooms;return;}
-        if(a.Id%7==0 && a.Route>=0 && Cold<.55&&!Blocked){
+        if(a.Id%7==0 && a.Route>=0 && Cold<.55&&!Blocked&&(!Dark||Rand()<.22)){
             a.Goal=-1;a.TargetX=155+Roll(1290);
             if(Protected(Zone.Trail))a.TargetX=480+Roll(258);
             return;
         }
-        if(a.Id%5==2 && a.Route==3){a.Load=3;a.Goal=Brood;return;}
         a.Goal=Roll(Rooms);
         if(Cold>.6)a.Goal=Math.Max(3,a.Goal);
         if(a.Goal==a.Route)a.Goal=(a.Goal+1)%Rooms;
@@ -157,13 +190,24 @@ public partial class Colony {
         if(a.Route==Rooms && a.Load==0 && a.Seek==0 && CanDig){Excavate(a);return;}
         if(a.Load!=0){
             if(a.Load==4 && a.Route<0)Deposit(a);
-            if(a.Load==1){Food=Math.Min(120,Food+1);Delivered++;}
+            if(a.Load==3 && a.Route>=0){BroodStock[a.Route]++;EggsMoved++;}
+            if(a.Load==1){
+                Food=Math.Min(120,Food+1);Delivered++;
+                if(a.CarryingGift){
+                    if(NurseryHours<=0)Log("Workers brought your food to the nursery. More brood can grow.");
+                    NurseryHours=Math.Min(36,NurseryHours+2.4);
+                }
+            }
+            a.CarryingGift=false;
             a.Load=0;
-        }else if(a.Seek>0&&a.Route<0){
+        }else if(a.Seek>0){
             for(int j=0;j<Meals.Count;j++){
                 var m=Meals[j];
                 if(m.Id!=a.Seek)continue;
+                if(a.Route!=m.Route || (m.Route<0&&a.TargetX!=m.X)){Dispatch(a,m);return;}
+                m.Claims--;
                 m.Trail=Unit(m.Trail+.65);
+                a.CarryingGift=m.Gift;
                 a.Load=1;if(--m.Units==0)Meals.RemoveAt(j);break;
             }
             a.Seek=0;
@@ -172,11 +216,12 @@ public partial class Colony {
         Assign(a);
     }
     void Move(Worker a,double dt){
-        if(a.Stranded)return;
+        if(a.Stranded || OnPost(a))return;
         double speed=(15+a.Id%9*1.35)*(1-Cold*.66)*(a.Load==0?1:.82);
         if(Weather==Sky.Heat && a.Route<0)speed*=.75;
         if(WaitingForHelp(a))speed*=.48;
         if(a.Seek>0)speed*=1.32;
+        if(a.Post>0)speed*=1.38;
         // A split step always stops at a junction or delivery before it can continue.
         for(int turns=0;turns<32&&dt>.000001;turns++){
             double rest=Math.Min(a.Wait,dt);a.Wait-=rest;dt-=rest;
@@ -188,7 +233,10 @@ public partial class Colony {
             a.Direction=a.D<=target?1:-1;
             a.D+=a.Direction*delta;a.Gait=(a.Gait+delta*.99)%6.283185;dt-=delta/speed;
             if(delta<length)break;
-            if(outbound)Arrive(a);
+            if(outbound){
+                if(OnPost(a)){a.Wait=0;break;}
+                Arrive(a);
+            }
             else{
                 a.Route=a.Goal;
                 if(a.Route<0)a.Exit=Protected(Zone.Entry)&&(Blocked||a.Id%3==0)?1:0;
@@ -197,7 +245,12 @@ public partial class Colony {
     }
     internal void Step(double dt){
         if(dt<=0||Paused)return;
+        if(Emergency!=null&&dt>5){
+            while(dt>0){double part=Math.Min(5,dt);Step(part);dt-=part;}
+            return;
+        }
         Time+=dt;
+        NurseryHours=Math.Max(0,NurseryHours-dt/3600);
         WeatherBanks(dt);
         if(Weather!=Sky.Storm)DryPeriod+=dt;
         Cold+=((Temperature<=1?1:Temperature>=9?0:(9-Temperature)/8.0)-Cold)*(1-Math.Exp(-dt/240));
@@ -206,9 +259,16 @@ public partial class Colony {
         double activity=1-.78*Cold;
         NextFood-=dt;
         if(NextFood<=0){
-            NextFood=(840+Rand()*540)*(Biome==2?1.18:1)/activity;
-            if((Weather!=Sky.Heat&&Weather!=Sky.Storm||Rand()<.22)&&Meals.Count<6&&Food<95)
-                Drop(150+Roll(1300),false);
+            NextFood=(720+Rand()*670)*(Biome==2?1.18:1)*(Dark?1.55:1)/
+                (activity*(1+1.15*Unit((Workers.Count-65)/175.0)));
+            if((Weather!=Sky.Heat&&Weather!=Sky.Storm||Rand()<.22)&&Meals.Count<6&&Food<95){
+                double draw=Rand();
+                int source=Mild&&!Dark&&Biome!=2&&draw<.22?1:draw>.89&&Cold<.4?2:0;
+                int x=150+Roll(1300);
+                Drop(x,false,source);
+                if(source!=0)Log((source==1?"Aphids are dropping honeydew":"Scouts found a fallen beetle")+
+                    (x<800?" west of the nest.":" east of the nest."));
+            }
         }
         for(int i=Meals.Count-1;i>=0;i--){
             Meals[i].Age+=dt;
@@ -216,11 +276,12 @@ public partial class Colony {
             if(Meals[i].Age>7200)Meals.RemoveAt(i);
         }
         int count=Workers.Count;
-        Food=Math.Max(0,Food-(count+.8)*dt*activity/34800*(Weather==Sky.Heat?1.65:1));
+        Food=Math.Max(0,Food-(count+.8)*dt*activity/49200*(Weather==Sky.Heat?1.65:1));
         Hungry=Food>0?Math.Max(0,Hungry-dt*3):Hungry+dt*activity;
         for(int i=count-1;i>=0;i--){
             var a=Workers[i];a.Lifetime-=dt*activity;
             if(a.Lifetime<=0||Hungry>14400&&Rand()<dt/26000){
+                ReleaseClaim(a);
                 Workers.RemoveAt(i);
                 if(Workers.Count==0)Log("The queen is alone and living on her reserves.");
             }else Move(a,dt);
@@ -237,15 +298,13 @@ public partial class Colony {
         }
         if(Emergency!=null||Building>=0||Food<.75)return;
         double effort=dt*activity*(Weather==Sky.Heat||Weather==Sky.Storm?.18:1)*Math.Min(1,Food/6);
-        if(count<Capacity){
-            Incubation+=effort/7950*Math.Min(1,4.0*(1-(double)count/Capacity));
-            if(Incubation>=1){Hatch();Food-=.4;Incubation=0;}
-        }
+        RaiseBrood(effort);
         if(Rooms==Nest.Count){
             Recycle+=effort;
             if(Recycle>=172800){
                 // Only reclaim an unoccupied terminal branch.
                 foreach(var a in Workers)if(a.Route==Rooms-1||a.Goal==Rooms-1)return;
+                foreach(var m in Meals)if(m.Route==Rooms-1)return;
                 Recycle=0;Rooms--;Dig=0;Rebuilt++;
                 Log("An old tunnel has filled in. The workers are digging again.");
             }

@@ -17,6 +17,35 @@ internal static class Preview {
             ui.SetTool("env");ui.Choose("live",0,0);ui.Choose("position",0,0);ui.Render(g,b.Size);
             b.Save("artifacts/consent.png",ImageFormat.Png);
         }
+        var night=Colony.Create(71);night.Time=16*3600;night.Rooms=12;
+        night.Drop(650,false,1);night.Drop(970,false,2);night.Start(3);
+        using(var ui=new Overlay(night,scene,new WeatherService())){
+            ui.Render(g,b.Size);
+            b.Save("artifacts/rescue.png",ImageFormat.Png);
+            foreach(int kind in new[]{3,9,15,17,20,22,23}){
+                night.Emergency.Kind=kind;
+                night.Emergency.Room=kind==20?2:kind==17||kind==23?0:-1;
+                ui.Render(g,b.Size);
+            }
+        }
+        var patrol=Colony.Create(724);
+        patrol.Rooms=Nest.Count;
+        patrol.Quiet=86400;
+        for(int i=0;i<5;i++){
+            foreach(var ant in Colony.Create((uint)(i+240)).Workers){
+                ant.Id=++patrol.Serial;
+                patrol.Workers.Add(ant);
+            }
+        }
+        for(int i=0;i<300;i++)patrol.Step(.5);
+        patrol.Start(25);
+        for(int i=0;i<36;i++)patrol.Step(.5);
+        using(var ui=new Overlay(patrol,scene,new WeatherService())){
+            ui.Render(g,b.Size);
+            b.Save("artifacts/defence.png",ImageFormat.Png);
+            ui.SetTool("log");ui.Render(g,b.Size);
+            b.Save("artifacts/defence-log.png",ImageFormat.Png);
+        }
         for(int i=0;i<4;i++){
             c.Biome=i%3;
             if(i==1){c.Rooms=15;c.SetSky(Sky.Rain);}

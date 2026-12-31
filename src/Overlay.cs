@@ -6,7 +6,7 @@ using System.Windows.Forms;
 using System.Collections.Generic;
 
 namespace Antcol {
-internal sealed class Overlay : Form {
+internal sealed partial class Overlay : Form {
     readonly Scene scene;
     readonly Colony world;
     readonly WeatherService weather;
@@ -63,6 +63,7 @@ internal sealed class Overlay : Form {
         base.OnFormClosing(e);
     }
     internal void LeaveView(){
+        CancelGesture();
         request++;searching=false;consent=false;lookup="";options=new Place[0];
         // Transfer focus while this process still owns it, before hiding the form.
         if(Shell.GetForegroundWindow()==Handle&&previous!=IntPtr.Zero&&Shell.IsWindowVisible(previous)&&!Shell.IsIconic(previous))Shell.SetForegroundWindow(previous);
@@ -124,10 +125,6 @@ internal sealed class Overlay : Form {
                 }
                 g.DrawBezier(p,3,-3,3,-8,6,-9,9,-9);g.DrawBezier(p,9,-9,9,-5,7,-4,3,-3);
             }else if(index==1){
-                g.DrawBezier(p,0,-5,-9,-14,-16,-2,0,9);
-                g.DrawBezier(p,0,-5,9,-14,16,-2,0,9);
-                g.DrawLine(p,0,-3,0,3);g.DrawLine(p,-3,0,3,0);
-            }else if(index==2){
                 g.DrawBezier(p,-7,6,-14,-10,2,-5,9,-10);
                 g.DrawBezier(p,9,-10,10,5,5,10,-7,6);
                 g.DrawLine(p,-10,10,3,-3);
@@ -142,7 +139,7 @@ internal sealed class Overlay : Form {
     protected override void OnPaintBackground(PaintEventArgs e){}
     protected override void OnPaint(PaintEventArgs e){Render(e.Graphics,ClientSize);}
     internal void Render(Graphics g,Size size){
-        scene.Draw(g,world,size);
+        scene.Draw(g,world,size,DragOffset);
         g.SmoothingMode=SmoothingMode.AntiAlias;g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
         g.ScaleTransform(size.Width/1600f,size.Height/900f);hits.Clear();
         var c=world;
@@ -150,15 +147,20 @@ internal sealed class Overlay : Form {
         Mark.Draw(g,66,59,32,Green);
         Label(g,"Antcol",title,Light,94,26,98,62);
         using(var bar=new Pen(Border))g.DrawLine(bar,186,46,186,72);
-        Label(g,c.Workers.Count+" workers",demi,Light,207,27,105,62);
+        Label(g,c.Workers.Count+" ants",demi,Light,207,33,105,28);
+        Label(g,c.Soldiers+" soldiers",small,Dim,207,56,105,22);
         Label(g,c.Rooms+" rooms",regular,Dim,318,27,71,62);
         Label(g,(int)c.Food+" food",regular,Dim,393,27,86,62);
+        Box(g,498,28,234,62,24,Glass,true);
+        Label(g,String.Format("{0:00}:{1:00}",c.Hour,(int)c.Time/60%60),demi,Light,505,28,80,62,true);
+        Button(g,"hour","+1 hour",590,37,132,44,true,"\uE101");
+        IncidentStatus(g);
         Box(g,1172,28,322,62,24,hover=="envTop"?Tile:Glass,true);
         Hit("envTop",1172,28,322,62);
-        string icon=c.Weather==Sky.Snow?"\uE9C8":c.Rain?"\uE9C4":c.Night?"\uE708":c.Weather==Sky.Cloud?"\uE753":"\uE706";
+        string icon=c.Weather==Sky.Snow?"\uE9C8":c.Rain?"\uE9C4":c.Dark?"\uE708":c.Weather==Sky.Cloud?"\uE753":"\uE706";
         Label(g,icon,symbol,Green,1186,28,37,62,true);
         string source=c.Local?c.Place:Colony.Biomes[c.Biome];
-        string sky=c.Night&&c.Weather==Sky.Sun?"Clear":Colony.Weathers[(int)c.Weather];
+        string sky=c.Dark&&c.Weather==Sky.Sun?"Clear":Colony.Weathers[(int)c.Weather];
         string conditions=sky+"  "+c.Temperature+"°C"+(c.Stale?" *":"");
         if(source.Length+conditions.Length>22){
             Label(g,source,regular,Dim,1230,34,214,21);
@@ -168,29 +170,28 @@ internal sealed class Overlay : Form {
         Hit("close",1507,28,61,62);
         Box(g,1507,28,61,62,25,hover=="close"?Tile:Glass,true);
         Label(g,"\uE711",symbol,Light,1507,28,61,62,true);
-        Box(g,526,797,548,73,28,Glass,true);
-        string[] names={"Feed","Help","Habitat","Journal"},ids={"food","help","env","log"};
-        for(int i=0;i<4;i++){
-            int x=538+i*130;
+        Box(g,592,797,416,73,28,Glass,true);
+        string[] names={"Feed","Habitat","Journal"},ids={"food","env","log"};
+        for(int i=0;i<ids.Length;i++){
+            int x=606+i*132;
             bool active=tool==ids[i];
             Hit(ids[i],x,808,126,51);
             if(active||hover==ids[i])Box(g,x,808,126,51,19,active?Green:Tile);
             ToolIcon(g,i,x+27,833,active?Ink:Green);
             Label(g,names[i],demi,active?Ink:Light,x+49,807,76,51);
         }
-        if(tool=="food"){
+        if(tool=="food" && grabbed==null && !OverIncident(mouse)){
             float x=Math.Min(1580,Math.Max(20,mouse.X));
-            float y=Nest.SoilY(x);
+            float y=c.Surface(x);
             using(var p=new Pen(Green,1.8f)){
                 g.DrawEllipse(p,x-14,y-14,28,28);g.DrawLine(p,x,y-18,x,y-43);
             }
             using(var brush=new SolidBrush(Green))g.FillEllipse(brush,x-3,y-3,6,6);
         }
-        string note=tool=="food"?"Click above ground to drop a crumb":tool=="help"?
-            (c.Emergency==null?"All is quiet. You can still leave food.":c.Emergency.Risk.Work):
-            c.Emergency!=null?c.Emergency.Risk.Name+"  ·  Choose Help to intervene":
+        string note=tool=="food"?"Click above ground to drop a crumb":
             c.Paused?"Paused  ·  Resume in Habitat":Warning;
         if(until>Shell.AwakeSeconds)note=message;
+        if(c.Emergency!=null&&c.Emergency.Room>=0&&Nest.Room(c.Emergency.Room).Y>710)note="";
         if(!String.IsNullOrEmpty(note)){
             int width=(int)Math.Min(680,g.MeasureString(note,regular).Width+50);
             Box(g,800-width/2,737,width,42,19,Glass,true);
@@ -203,12 +204,6 @@ internal sealed class Overlay : Form {
             Label(g,"\uE711",symbol,hover=="dismiss"?Green:Dim,1506,124,44,44,true);
             if(tool=="env")EnvironmentPanel(g);
             else Journal(g);
-        }
-        if(tool=="help"&&c.Emergency!=null){
-            var e=c.Emergency;
-            PointF pt=e.Room<0?new PointF(e.X,282):Nest.Room(e.Room);
-            Button(g,"assist",e.Helped?"Help on the way":c.Issue(Zone.Entry)?"Clear entrance":c.Issue(Zone.Flood)?"Divert water":"Help workers",
-              (int)pt.X-83,(int)pt.Y-66,166,43,!e.Helped);
         }
         g.ResetTransform();
     }
@@ -272,12 +267,12 @@ internal sealed class Overlay : Form {
     }
     void Journal(Graphics g){
         var c=world;
-        Label(g,"Day "+(1+(int)c.Time/86400)+"     ·     "+c.Workers.Count+" workers     ·     "+c.Rooms+" rooms",demi,Green,1166,178,368,32);
+        Label(g,"Day "+c.Day+"   ·   "+c.Workers.Count+" / "+c.Capacity+" ants   ·   "+c.Soldiers+" soldiers",demi,Green,1166,178,368,32);
         Small(g,c.Emergency!=null?c.Emergency.Risk.Work:c.Building>=0?"Building  ·  "+Colony.Fix[c.Building]:
               c.Cold>.55?"Winter rest in the lower chambers":c.Hungry>0?"Workers are searching for food":c.Rooms==Nest.Count?"Maintaining the nest":
               "Digging a new chamber  ·  "+(int)(c.Dig*100)+" %",1166,215,377);
-        Small(g,c.Remember>=0?"Last major loss  ·  "+Colony.Risks[c.Remember].Name:
-              "Food  "+(int)c.Food+"     ·     Soil moisture  "+(int)(100*c.Wet)+"%     ·     Brood  "+(int)(c.Incubation*100)+" %",1166,237,377);
+        Small(g,c.BroodStock[c.Brood]+" in nursery   ·   Brood "+(int)(c.Incubation*100)+"%   ·   "+c.PreyTaken+" prey taken",1166,235,377);
+        Small(g,"Extra food  "+(int)Math.Ceiling(c.NurseryHours)+" h   ·   Soil moisture  "+(int)(100*c.Wet)+"%",1166,253,377);
         using(var line=new Pen(Border))g.DrawLine(line,1166,275,1539,275);
         for(int i=0;i<5&&i+journal<c.History.Count;i++){
             string[] item=c.History[i+journal].Split('|');
@@ -294,13 +289,18 @@ internal sealed class Overlay : Form {
     }
     PointF Here(MouseEventArgs e){return new PointF(e.X*1600f/ClientSize.Width,e.Y*900f/ClientSize.Height);}
     protected override void OnMouseMove(MouseEventArgs e){
-        mouse=Here(e);hover=Target(mouse);Cursor=hover!=""?Cursors.Hand:tool=="food"?Cursors.Cross:Cursors.Default;
+        mouse=Here(e);hover=Target(mouse);
+        Cursor=grabbed!=null?Cursors.SizeAll:hover!=""||OverIncident(mouse)?Cursors.Hand:tool=="food"?Cursors.Cross:Cursors.Default;
+        if(grabbed!=null)Invalidate();
         base.OnMouseMove(e);
     }
     protected override void OnMouseDown(MouseEventArgs e){
-        if(e.Button==MouseButtons.Right){Choose("dismiss",0,0);return;}
+        if(e.Button==MouseButtons.Right){CancelGesture();Choose("dismiss",0,0);return;}
         if(e.Button!=MouseButtons.Left)return;
-        var p=Here(e);Choose(Target(p),p.X,p.Y);
+        var p=Here(e);
+        string target=Target(p);
+        if(target=="" && BeginGesture(p))return;
+        Choose(target,p.X,p.Y);
     }
     internal void Choose(string id,float x,float y){
         var c=world;
@@ -308,13 +308,20 @@ internal sealed class Overlay : Form {
         if(id=="close"){LeaveView();return;}
         if(id!="search"&&id!="locate"&&id!="source"){request++;searching=false;lookup="";}
         switch(id){
-            case "envTop":case "env":case "food":case "help":case "log":
+            case "envTop":case "env":case "food":case "log":
                 if(id=="envTop")id="env";
                 tool=tool==id?"":id;journal=0;consent=false;options=new Place[0];locationMode=c.Local;break;
             case "dismiss":tool="";break;
-            case "assist":if(c.Help())Info("You sped up the rescue.");break;
             case "eco":c.Eco=!c.Eco;break;
             case "pause":c.Paused=!c.Paused;break;
+            case "hour":
+                CancelGesture();
+                int before=c.Pellets,food=c.Delivered,rooms=c.Rooms;
+                int workers=c.Workers.Count;
+                c.AdvanceHour();
+                journal=0;
+                Info("+1 hour  ·  "+(c.Workers.Count-workers).ToString("+0;-0;0")+" ants  ·  "+(c.Pellets-before)+" soil loads  ·  "+(c.Delivered-food)+" food delivered  ·  "+(c.Rooms-rooms)+" rooms added");
+                break;
             case "live":locationMode=true;consent=false;break;
             case "sim":locationMode=false;consent=false;break;
             case "stockholm":SelectPlace(new Place{name="Stockholm",latitude=59.33,longitude=18.07});break;

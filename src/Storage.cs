@@ -16,15 +16,22 @@ internal sealed class Storage {
             if(stream.Length>1024*1024)throw new InvalidDataException();
             var c=(Colony)new DataContractJsonSerializer(typeof(Colony)).ReadObject(stream);
             if(c==null||c.Version!=1||c.Rooms<5||c.Rooms>Nest.Count||c.Workers.Count>Colony.Limit||
+               c.PendingRisk<0||c.PendingRisk>Colony.Risks.Length||c.PendingRisk!=0&&c.Emergency!=null||
+               !(c.WarningSeconds>=0&&c.WarningSeconds<=3&&c.NurseryHours>=0&&c.NurseryHours<=36)||
                c.Biome<0||c.Biome>2||(int)c.Weather<0||(int)c.Weather>6||c.Seed==0||
-               c.History.Count>48||c.Meals.Count>12||c.Protection.Length!=6||c.ProtectedRoom.Length!=6||
+               c.History.Count>48||c.Meals.Count>13||c.Protection.Length!=6||c.ProtectedRoom.Length!=6||
+               c.BroodStock!=null&&c.BroodStock.Length!=Nest.Count||
                c.Building>=6||c.Remember>=Colony.Risks.Length||c.Emergency!=null&&
                (c.Emergency.Kind<0||c.Emergency.Kind>=Colony.Risks.Length||c.Emergency.Room>=c.Rooms)||
+               !(c.WestBank>=0&&c.WestBank<=17&&c.EastBank>=0&&c.EastBank<=17)||
                !(c.Dig>=0&&c.Dig<=1)||!(c.Time>=0)||!(c.Food>=0&&c.Food<=120))throw new InvalidDataException();
             foreach(var a in c.Workers)if(a==null||a.Route< -1||a.Goal< -1||a.Route>c.Tip||a.Goal>c.Tip||
-                !(a.D>=0&&a.D<3000)||a.TargetX<0||a.TargetX>1600)throw new InvalidDataException();
+                !(a.D>=0&&a.D<3000)||a.TargetX<0||a.TargetX>1600||a.Post<0||a.Post>Colony.FrontSize)throw new InvalidDataException();
             foreach(var e in c.History)if(e==null||!e.Contains("|"))throw new InvalidDataException();
-            foreach(var m in c.Meals)if(m==null||m.Units<=0||m.X<0||m.X>1600)throw new InvalidDataException();
+            foreach(var m in c.Meals)if(m==null||m.Units<=0||m.X<0||m.X>1600||m.Chamber<0||m.Chamber>c.Rooms)throw new InvalidDataException();
+            c.PrepareNursery();
+            // Old saves can still have up to 72 hours left on the former timer.
+            c.Quiet=Math.Min(c.Quiet,Colony.Cooldown);
             if(c.Local)c.Stale=true;
             return c;
         }

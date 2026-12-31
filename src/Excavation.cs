@@ -6,6 +6,18 @@ public partial class Colony {
     // Soil stored on each shoulder of the entrance, in scene units.
     public double WestBank,EastBank;
     public int Pellets;
+    internal void AdvanceHour(){
+        bool paused=Paused;
+        double finish=Time+3600;
+        try {
+            Paused=false;skipping=true;
+            // A second jump means the player chose to let the nest handle
+            // the previous warning. Only newly rolled incidents are deferred.
+            if(PendingRisk!=0)BeginPending();
+            for(int i=0;i<7200;i++)Step(.5);
+            Time=finish;
+        } finally {Paused=paused;skipping=false;}
+    }
     internal bool CanDig {get{return Rooms<Nest.Count && Emergency==null && Building<0 && !Blocked && Food>=.75;}}
     internal float Surface(float x){
         double d=Math.Abs(x-Nest.Door);

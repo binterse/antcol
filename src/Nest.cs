@@ -39,6 +39,15 @@ internal static class Nest {
         Add(10,724,774,647,753,572,776);
         Add(14,1064,684,1103,741,1157,730);
         Add(8,562,421,510,393,463,402);
+        // Satellite galleries. Keep original indices intact for saved routes.
+        Add(17,422,529,377,492,319,506);
+        Add(18,1150,473,1204,437,1262,451);
+        Add(19,423,655,372,624,306,647);
+        Add(20,1172,588,1229,546,1292,569);
+        Add(23,422,402,360,374,286,391);
+        Add(22,1197,730,1253,688,1329,704);
+        Add(26,268,647,207,699,155,688);
+        Add(25,1302,451,1370,413,1442,432);
         Bypass=Route(new List<PointF>{new PointF(800,HubY)},843,354,863,390,841,427,811,446,805,487);
         junction=new int[Count,Count];
         for(int i=0;i<Count;i++)for(int j=0;j<Count;j++)junction[i,j]=FindFork(i,j);

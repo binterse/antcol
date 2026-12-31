@@ -19,8 +19,10 @@ Look for the pale green ant near the clock, including the hidden icons under the
 
 | Control | What happens |
 | --- | --- |
+| **+1 hour** | Advance 3,600 seconds. A new incident gives three running seconds of warning after the jump. Jump again during a warning or emergency to let the ants handle it. Pause is preserved. |
 | **Feed** | Click in the grass or sky. A crumb lands at ground level. Follow the workers carrying it back. |
-| **Help** | During an incident, click the rescue action near the affected area. The ants also handle emergencies on their own. |
+| **Click** | Strike an attacker, free a trapped ant marked in orange or assist at a damaged chamber. Intervention is optional. |
+| **Drag** | Pull a leaf, branch or rock clear, or drag an intruder away. A live intruder driven off leaves no food. |
 | **Habitat** | Choose meadow, woodland or dunes. Pick simulated weather or a town. Switch eco mode or pause the colony. |
 | **Journal** | Check excavation, food, moisture, recent losses and repairs. |
 | **Esc** | Hide the controls. Deliveries and excavations continue in the same colony. |
@@ -29,9 +31,15 @@ To open the controls immediately, run `.\Antcol.exe --open`. To stop a running c
 
 ## How the colony lives
 
+- Workers extend a tunnel only when they reach its end. They carry soil to the surface and build banks that slow flash flooding. Wind and rain erode the banks.
+- Successful foragers leave a scent at food sources. Other workers follow stronger scents first. Rain washes the scent away faster.
+- Workers carry pale eggs from the queen to the nursery. Heat, cold and flooding can force them to relocate the brood. Only eggs delivered to a safe chamber can hatch.
+- Soldiers have copper heads and larger jaws. Roughly one in ten ants is a soldier. Only soldiers can attack, and up to eight can reach a threat at once. A defeated insect becomes a food pile where it fell, even inside a chamber. Workers carry portions back to the pantry. Larger animals such as toads are driven away.
 - Growth takes active hours, days and weeks. Food also appears naturally. In winter, the ants move deeper, eat less and work slowly. Food shortages can kill every worker. The queen always survives and can start again from her reserves.
-- Completed chambers increase the population the nest can support. Available food and crowding slow reproduction. The colony has room for at most 88 workers. An unoccupied outer tunnel can fill in and be dug out again.
-- There are 24 possible incidents. They share one random timer and require suitable local conditions. At least **72 active hours** must pass after recovery before another can occur. Severe losses prompt the colony to build protective structures before it expands. The journal records what happened.
+- With all 32 chambers open, the nest supports 264 ants, or up to 384 with extra food. Each player-provided portion carried home gives the nursery 2.4 hours of extra nutrition, up to 36 hours in reserve. When capacity falls, existing ants live on. Check the Journal for capacity and remaining nutrition.
+- In simulated weather, the clock starts at 06:00. Trails quieten at night and fireflies emerge on mild evenings. Scouts sometimes find aphid honeydew or a fallen beetle. Local weather uses the reported day/night setting.
+- There are 26 incident types. Population, activity, recent feeding and weather influence the rate and which incidents are possible. Expect roughly ten per active week with considerable variation and at least three simulated hours after each recovery. A quiet first two hours lets a new nest establish itself.
+- A centipede can overwhelm the first patrol. In a mature nest, a rare deep collapse can isolate all but a small group near the queen. Survivors can rebuild. The journal records losses and repairs. Pending incidents, patrols, brood and the countdown survive saving and reopening.
 - The model is designed for quiet observation. Its timescales and survival rules are gameplay choices.
 
 ## Weather and privacy

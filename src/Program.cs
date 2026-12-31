@@ -129,6 +129,8 @@ internal sealed class DesktopApp : ApplicationContext {
             }
             tray.Text=!Wall.Attached?"Antcol · Desktop unavailable, retrying":
                storage.Status!=""?"Antcol · Save failed":
+               World.PendingRisk!=0?"Antcol · "+Colony.Risks[World.PendingRisk-1].Name+" soon":
+               World.Emergency!=null?"Antcol · "+World.Emergency.Risk.Name:
                "Antcol · "+World.Workers.Count+" workers · "+(World.Paused?"Paused":"Click to open");
             check=now+1;
         }

@@ -7,7 +7,7 @@ using System.Drawing;
 using System.Collections.Generic;
 
 namespace Antcol {
-internal static class Checks {
+internal static partial class Checks {
     static int checks;
     static void Check(bool test,string label){
         if(!test)throw new Exception("Failed: "+label);
@@ -20,18 +20,54 @@ internal static class Checks {
         var c=Colony.Create(71);c.Meals.Clear();c.NextFood=1e8;
         return c;
     }
+    static void Excavation(){
+        var empty=Example();
+        empty.Workers.Clear();
+        double initial=empty.Dig;
+        Run(empty,300,.5);
+        Check(empty.Dig==initial && empty.Pellets==0,"No digging without workers");
+        var c=Colony.Create(71);
+        c.Paused=true;
+        using(var scene=new Scene())using(var bmp=new Bitmap(1600,900))using(var g=Graphics.FromImage(bmp))
+        using(var ui=new Overlay(c,scene,new WeatherService())){
+            ui.ClientSize=bmp.Size;ui.Render(g,bmp.Size);
+            var click=typeof(Overlay).GetMethod("OnMouseDown",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+            var sw=Stopwatch.StartNew();
+            click.Invoke(ui,new object[]{new MouseEventArgs(MouseButtons.Left,1,653,59,0)});
+            sw.Stop();
+            Console.WriteLine("Hour button: {0} ms, {1} loads, {2} rooms, {3:P0} dug, {4} food delivered",
+                sw.ElapsedMilliseconds,c.Pellets,c.Rooms,c.Dig,c.Delivered);
+            Check(c.Time==3600 && c.Paused,"Hour button advances exactly 3600 seconds and restores pause");
+            Check(c.Pellets>0 && c.Surface(772)<Nest.SoilY(772) && c.Surface(828)<Nest.SoilY(828)
+                  && (c.Rooms>5 || c.Dig>initial),"Excavation enlarges the nest and raises both banks");
+            ui.Render(g,bmp.Size);bmp.Save("artifacts/hour.png",System.Drawing.Imaging.ImageFormat.Png);
+            ui.Render(g,bmp.Size);
+            Check(c.Time==3600,"Redraw does not repeat the hour");
+            click.Invoke(ui,new object[]{new MouseEventArgs(MouseButtons.Left,1,653,59,0)});
+            Check(c.Time==7200,"A second click adds only one more hour");
+        }
+        var storage=new Storage("artifacts/hour-"+Guid.NewGuid().ToString("N"));
+        Check(storage.Save(c),"Save excavated soil");
+        var clone=storage.Load();
+        Check(clone.Pellets==c.Pellets && clone.EastBank==c.EastBank && clone.Dig==c.Dig,"Excavation persists");
+        clone.Paused=false;clone.Workers.Clear();clone.SetSky(Sky.Storm);
+        clone.Step(30);
+        Check(clone.EastBank<c.EastBank,"Storm erodes exposed earth");
+    }
     static void FoodAndSave(){
         var c=Example();
         c.Drop(848,true);
         int i=0;
         while(!c.Workers.Exists(w=>w.Load==1)&&i++<1000)c.Step(.05);
-        Check(c.Workers.Exists(w=>w.Load==1)&&c.Delivered==0,"Pickup does not credit the pantry");
+        Check(c.Workers.Exists(w=>w.Load==1)&&c.Delivered==0&&c.NurseryHours==0,"Pickup does not credit the pantry or nursery");
+        Check(c.Meals[0].Trail>0,"A successful scout marks the food source");
         var dir="artifacts/run-"+Guid.NewGuid().ToString("N");
         var storage=new Storage(dir);
         Check(storage.Save(c),"Write active carry");
         var clone=storage.Load();
         Check(clone.Time==c.Time&&clone.Workers.Exists(w=>w.Load==1),"No offline progress and same carry");
         Run(clone,180,.1);
+        Check(clone.NurseryHours>11.9&&clone.NurseryHours<=12,"Only delivered gifts support the nursery");
         Check(clone.Meals.Count==0&&clone.Delivered==5&&clone.Food>34&&clone.Food<35,"All five portions delivered exactly once");
         clone.Paused=true;double t=clone.Time;clone.Step(4200);
         Check(clone.Time==t,"Pause stops simulation");
@@ -63,16 +99,17 @@ internal static class Checks {
             if(i==10)c.Wet=.05;
             if(i==13||i==21)c.Weather=Sky.Rain;
             if(i==14)c.Cold=.98;
-            if(i==15)c.Workers.AddRange(Colony.Create(88).Workers);
+            if(i==15||i==25)c.Workers.AddRange(Colony.Create(88).Workers);
+            if(i==24)while(c.Workers.Count<100)c.Workers.AddRange(Colony.Create(88).Workers);
             if(i==16)c.Biome=2;
             if(!c.Start(i))throw new Exception("Unreachable event "+i);
             if(i==2){c.SetSky(Sky.Sun);c.Biome=2;Check(c.Blocked,"Changing conditions does not remove a blockage");}
-            if(i%2==0&&(!c.Help()||c.Help()))throw new Exception("Repeated help "+i);
+            if(i%2==0&&!c.Emergency.Fighting && (!c.ClearObstacle()||c.ClearObstacle()))throw new Exception("Repeated help "+i);
             Run(c,1800,5);
             if(c.Emergency!=null)throw new Exception("Unresolved event "+i);
             tested++;
         }
-        Check(tested==24,"All 24 event definitions reachable and recoverable");
+        Check(tested==26,"All 26 event definitions reachable and recoverable");
         var storm=Colony.Create(3);storm.SetSky(Sky.Storm);
         storm.Stale=true;Check(!storm.Start(1),"Stale rain cannot cause a flood");
         storm.Stale=false;storm.Start(1);double depth=storm.Water;
@@ -94,8 +131,80 @@ internal static class Checks {
         Run(crowded,12000,10);
         Check(crowded.Protected(Zone.Roof)&&crowded.Danger(Colony.Risks[0],6)<crowded.Danger(Colony.Risks[0],7),"Local reinforcement");
     }
+    static void SkippedEvents(){
+        // Find a genuine first-tick roll and replay the identical seed via +1 hour.
+        var c=Example();c.Rooms=12;c.Quiet=0;c.CheckIn=0;
+        var store=new Storage("artifacts/incident-"+Guid.NewGuid().ToString("N"));
+        c.RiskExposure=12;
+        Check(store.Save(c),"Store high exposure");
+        var live=store.Load();
+        live.Step(.5);
+        c.Paused=true;c.AdvanceHour();
+        Check(live.Emergency!=null&&c.Emergency==null&&c.PendingRisk==live.LastKind+1&&c.Incidents==0,
+            "The same natural roll is deferred without damage during skip");
+        c.Step(20);
+        Check(c.Time==3600&&c.WarningSeconds==3,"Pause preserves warning");
+        Check(store.Save(c),"Store pending warning");
+        var jumping=store.Load();
+        jumping.AdvanceHour();
+        Check(jumping.Time==7200&&jumping.Paused&&jumping.Emergency==null&&jumping.PendingRisk==0&&
+            jumping.Incidents==1,"Jump while warning resolves incident without blocking");
+        c.Paused=false;c.Step(2);
+        Check(store.Save(c),"Save countdown");
+        c=store.Load();c.Step(1);
+        Check(c.Incidents==1&&c.Emergency!=null&&c.PendingRisk==0&&c.Emergency.Duration==c.Emergency.Remaining,
+            "One full rescue window after reload");
+        c.AdvanceHour();
+        Check(c.Time==7203&&c.Emergency==null,"Jump during emergency runs autonomous response");
+        c.AdvanceHour();
+        Check(c.Time==10803&&c.Incidents==1&&c.Emergency==null,"Consecutive jumps respect cooldown");
+    }
+    // Optional read-only compatibility run against a supplied save snapshot.
+    static void ButtonWeek(string file){
+        var c=Storage.Read(file);
+        int incidents=c.Incidents,warnings=0,workers=c.Workers.Count;
+        c.Paused=false;
+        using(var scene=new Scene())using(var ui=new Overlay(c,scene,new WeatherService())){
+            for(int i=0;i<168;i++){
+                double start=c.Time;
+                ui.Choose("hour",0,0);
+                if(c.Time!=start+3600)throw new Exception("Hour was not applied exactly once");
+                if(c.PendingRisk==0)continue;
+                int kind=c.PendingRisk-1;
+                c.Step(2.5);
+                if(c.Emergency!=null)throw new Exception("Rescue started early");
+                c.Step(.5);
+                if(c.Emergency==null||c.Emergency.Kind!=kind)throw new Exception("Missing rescue");
+                warnings++;
+            }
+        }
+        Console.WriteLine("168 jumps, {0} warnings, {1} incidents, workers {2} to {3}",
+            warnings,c.Incidents-incidents,workers,c.Workers.Count);
+        Check(c.Incidents-incidents==warnings,"Every incident was announced");
+    }
+    static void Weeks(){
+        const int trials=24;
+        foreach(bool fed in new[]{false,true}){
+            int total=0,low=999,high=0,peak=0;double population=0;
+            for(int seed=1;seed<=trials;seed++){
+                var c=Colony.Create((uint)(500+seed));
+                for(int h=0;h<168;h++){
+                    if(fed && h%8==0)c.Drop(870,true);
+                    Run(c,3600,30);
+                    peak=Math.Max(peak,c.Workers.Count);
+                    population+=c.Workers.Count;
+                }
+                total+=c.Incidents;low=Math.Min(low,c.Incidents);high=Math.Max(high,c.Incidents);
+            }
+            double mean=total/(double)trials;
+            Console.WriteLine("Fed {0}, {1} weeks: {2:F2} incidents/week ({3}-{4}), mean workers {5:F1}, peak {6}",
+                fed,trials,mean,low,high,population/(trials*168),peak);
+            Check(mean>=(fed?10:8)&&mean<=(fed?17:12)&&low<high,"Variable weekly incident rate");
+            if(fed)Check(peak>=300&&peak<=Colony.Limit,"Feeding supports hundreds of ants");
+        }
+    }
     static void Years(){
-        var c=Colony.Create(406);int peak=0,lows=0,last=0;
+        var c=Colony.Create(406);int peak=0,lows=0,last=0,crashes=0,postCrash=999;
         double previous=0,minGap=double.MaxValue;
         var seen=new HashSet<int>();
         var sw=Stopwatch.StartNew();
@@ -108,19 +217,23 @@ internal static class Checks {
                 if(c.Weather==Sky.Storm&&q==101)c.SetSky(Sky.Cloud);
                 c.Step(300);
                 peak=Math.Max(peak,c.Workers.Count);
+                if(c.LastKind==24&&c.Emergency==null&&c.Building>=0)postCrash=Math.Min(postCrash,c.Workers.Count);
                 if(c.Workers.Count==0)lows++;
                 if(c.Incidents!=last){
                     if(last>0)minGap=Math.Min(minGap,c.Time-previous);
                     previous=c.Time;last=c.Incidents;seen.Add(c.LastKind);
+                    if(c.LastKind==24)crashes++;
                 }
-                if(c.Workers.Count>Colony.Limit||c.History.Count>48||c.Food>120||c.Food<0||c.Meals.Count>12)
+                if(c.Workers.Count>Colony.Limit||c.History.Count>48||c.Food>120||c.Food<0||c.Meals.Count>13)
                     throw new Exception("Unbounded state");
             }
         }
         Console.WriteLine("730 active days (5-minute steps) in {0:F1}s: {1} incidents, {2} types, mean {3:F1}h, minimum {4:F1}h, peak {5}, empty steps {6}, reused tunnels {7}",
            sw.Elapsed.TotalSeconds,c.Incidents,seen.Count,c.Time/c.Incidents/3600,minGap/3600,peak,lows,c.Rebuilt);
-        Check(minGap>=Colony.Cooldown&&c.Incidents>5&&c.Incidents<150&&seen.Count>=6,"Shared incident budget over two active years");
+        Check(minGap>=Colony.Cooldown&&c.Incidents>500&&c.Incidents<1700&&seen.Count>=15,"Shared incident budget over two active years");
         Check(peak<=Colony.Limit&&c.Rebuilt>0&&c.Workers.Count>0,"Bounded population and tunnel reuse");
+        Console.WriteLine("Extreme cave-ins: {0}, smallest surviving colony after a cave-in: {1}",crashes,postCrash);
+        Check(crashes>0&&postCrash>=1&&postCrash<=10,"Rare disasters can reduce the nest to a handful of survivors");
     }
     static void Weather(){
         var places=WeatherService.Search("Stockholm").GetAwaiter().GetResult();
@@ -172,8 +285,10 @@ internal static class Checks {
         try{
             if(Array.IndexOf(args,"weather=True")>=0)Weather();
             Application.EnableVisualStyles();
+            if(Array.IndexOf(args,"patrol")>=0||Array.IndexOf(args,"test=True")>=0)ColonyLife();
+            foreach(var arg in args)if(arg.StartsWith("week="))ButtonWeek(arg.Substring(5));
             if(Array.IndexOf(args,"preview=True")>=0)Preview.Export();
-            if(Array.IndexOf(args,"test=True")>=0){FoodAndSave();Accidents();Years();}
+            if(Array.IndexOf(args,"test=True")>=0){Excavation();FoodAndSave();Accidents();SkippedEvents();Weeks();Years();}
             if(Array.IndexOf(args,"desktop=True")>=0)Desktop();
             Console.WriteLine("{0} checks passed",checks);return 0;
         }catch(Exception e){Console.Error.WriteLine(e);return 1;}
