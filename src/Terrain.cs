@@ -5,13 +5,13 @@ using System.Drawing.Imaging;
 using System.Reflection;
 
 namespace Antcol {
-internal sealed class Terrain : IDisposable {
+internal sealed partial class Terrain : IDisposable {
     const int Width=1600,Height=900,Left=86,Top=269,W=1428,H=565;
     static readonly string[] Files={"meadow.png","moss.png","dune.png"};
     static readonly int[] Start={1,316,629}, End={283,588,900}, Soil={331,286,308};
     internal Bitmap Image;
     Nest map;
-    int land=-1,season=-1,shape=-1;
+    int land=-1,season=-1,shape=-1,support=-1;
     public void Dispose(){
         if(Image!=null)Image.Dispose();
         Image=null;map=null;land=-1;
@@ -38,7 +38,8 @@ internal sealed class Terrain : IDisposable {
     internal Bitmap Get(Colony c){
         int l=c.Biome,s=(int)Math.Round(c.Snow*4);
         int k=c.Rooms*1000+(int)(c.Dig*64)+(c.Protected(Zone.Entry)?100:0)+(c.Protected(Zone.Roof)?200:0)+(c.Protected(Zone.Flood)?400:0);
-        if(land==l&&season==s&&shape==k&&map==c.Map)return Image;
+        int room=c.Protected(Zone.Roof)?c.ProtectedRoom[(int)Zone.Roof]:-1;
+        if(land==l&&season==s&&shape==k&&map==c.Map&&support==room)return Image;
         if(Image==null)Image=new Bitmap(Width,Height,PixelFormat.Format32bppPArgb);
         using(Graphics g=Graphics.FromImage(Image)){
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
@@ -65,7 +66,8 @@ internal sealed class Terrain : IDisposable {
                 Fade(b);
                 g.DrawImageUnscaled(b,0,0);
             }
-            Mound(g,800,c.Protected(Zone.Flood)?16:10);
+            ShapeSurface(Image,c.Map);
+            Mound(g,800,9);
             if(c.Protected(Zone.Entry))Mound(g,881,5);
             g.SmoothingMode=SmoothingMode.AntiAlias;
             using(var d=new SolidBrush(Color.FromArgb(66,24,16,10))){
@@ -73,7 +75,8 @@ internal sealed class Terrain : IDisposable {
             }
         }
         Carve(c,Image);
-        land=l;season=s;shape=k;map=c.Map;
+        if(room>=0&&room<c.Rooms)RootSupport(Image,c.Map,room);
+        land=l;season=s;shape=k;map=c.Map;support=room;
         return Image;
     }
     static void Mound(Graphics g,int x,int height){
@@ -125,6 +128,16 @@ internal sealed class Terrain : IDisposable {
         int n=(x*73856093)^(y*19349663);n=(n^(n>>11))*1274126177;
         return ((n^(n>>16))&1023)/1023f-.5f;
     }
+    // Broad, continuous patches of compacted soil break up the outlines of
+    // the rooms without changing the route, or moving as a dig progresses.
+    static double Clods(int x,int y,int size){
+        int i=x/size,j=y/size;
+        double u=(x%size)/(double)size,v=(y%size)/(double)size;
+        u=u*u*(3-2*u);v=v*v*(3-2*v);
+        double a=Noise(i,j)*(1-u)+Noise(i+1,j)*u;
+        double b=Noise(i,j+1)*(1-u)+Noise(i+1,j+1)*u;
+        return a*(1-v)+b*v;
+    }
     static unsafe void Carve(Colony c,Bitmap b){
         var field=new Pixel[W*H];
         Tube(field,Nest.Exit,0,Nest.Exit.Length-1,6.7);
@@ -149,22 +162,26 @@ internal sealed class Terrain : IDisposable {
             if(y<279||y<284&&Math.Abs(x-800)>10)continue;
             byte* px=(byte*)bits.Scan0+bits.Stride*y+x*4;
             double sand=Noise(x,y),gravel=Noise(x/2,y/2);
-            double distance=f.Depth/128.0-3.5+sand*1.72+gravel*1.21+.53*Math.Sin(.22*x+.18*y);
+            double clod=Clods(x,y,5),bed=Clods(x,y,13);
+            double distance=f.Depth/128.0-3.5+sand*.84+gravel*.76+clod*1.7+bed*2.35;
             double v=f.Level*.001;
-            double mask=Colony.Unit((distance+.62)*1.12);
+            double mask=Colony.Unit((distance+.73)*.82);
             if(mask==0){
-                double edge=1+(.09+v*-.11+gravel*.31)*Colony.Unit((3.5+distance)/3.3);
+                double edge=1+(.08-v*.15+gravel*.22+clod*.19)*Colony.Unit((3.5+distance)/3.3);
                 for(int k=0;k<3;k++)px[k]=(byte)Math.Min(255,px[k]*edge);
                 continue;
             }
-            double a=Colony.Unit(.61+v*.49);
-            double light=(.28+.72*Colony.Unit(distance/3.5))*(.36+.64*a);
-            light+=sand*.13+gravel*.091+Math.Sin(y*.62+x*.047)*.018+Noise(x/5,y/4)*.06;
-            if(v>.64&&sand>.36)light+=.115;
-            light=Math.Max(.06,light);
-            px[0]=(byte)(px[0]*(1-mask)+mask*(6+92*light));
-            px[1]=(byte)(px[1]*(1-mask)+mask*(10+150*light));
-            px[2]=(byte)(px[2]*(1-mask)+mask*(16+198*light));
+            // The lip casts a soft shadow. Retain the local colour and grain
+            // of the surrounding earth, with a warmer pool of light below.
+            double wall=Colony.Unit((distance+.35)/4.3);
+            double a=Colony.Unit(.58+v*.59+bed*.12);
+            double light=(.27+.73*wall*wall*(3-2*wall))*(.34+.66*a);
+            light+=sand*.079+gravel*.064+clod*.094+bed*.12+(px[2]-84)*.0011;
+            if(v>.55&&sand>.34)light+=.07;
+            light=Math.Max(.05,Math.Min(1.2,light));
+            px[0]=(byte)(px[0]*(1-mask)+mask*(7+(c.Biome==2?112:91)*light));
+            px[1]=(byte)(px[1]*(1-mask)+mask*(10+(c.Biome==2?160:147)*light));
+            px[2]=(byte)(px[2]*(1-mask)+mask*(16+195*light));
         }
         b.UnlockBits(bits);
     }

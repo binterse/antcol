@@ -16,8 +16,13 @@ internal static partial class Checks {
                 if(path.Length>=3000||path[0]!=new PointF(Nest.Door,Nest.HubY)||
                    path.Any(p=>p.X<130||p.X>1470||p.Y<320||p.Y>814))
                     throw new Exception("Path escaped the nest");
+                if(!Nest.ClearOfStone(map.Room(i),true)||path.Skip(map.Fork[i]).Any(p=>!Nest.ClearOfStone(p,false)))
+                    throw new Exception("Rock obstructs a room or branch");
                 bool connected=map.Fork[i]==0;
                 for(int j=0;j<i;j++){
+                    PointF a=map.Room(i),b=map.Room(j);
+                    double dx=a.X-b.X,dy=a.Y-b.Y;
+                    if(dx*dx+4*dy*dy<88*88)throw new Exception("Chambers overlap");
                     int fork=map.Common(i,j);
                     if(fork==map.Fork[i]){
                         connected=true;
@@ -28,8 +33,9 @@ internal static partial class Checks {
                 }
                 if(!connected)throw new Exception("Disconnected gallery");
             }
+            if(map.Bypass.Any(p=>!Nest.ClearOfStone(p,false)))throw new Exception("Blocked reinforcement");
         }
-        Check(tips.Count>90&&parents.Count>=4,"96 seeded nests have distinct branches, connected paths and safe bounds");
+        Check(tips.Count>90&&parents.Count>=4,"96 nests have connected, distinct routes clear of stones and overlapping rooms");
         var c=Example();
         c.Rooms=Nest.Count;c.Recycle=172800;
         var before=c.Map;
@@ -51,6 +57,7 @@ internal static partial class Checks {
         var migrated=store.Load();var w=migrated.Workers[0];
         Check(migrated.LayoutSeed!=0&&!migrated.WallpaperDisabled&&w.Route==30&&w.Load==1&&
             Math.Abs(w.D/w.End-.65)<.0001,"Existing saves keep wallpaper, route, load and travel progress");
+        TerrainChecks();
     }
     static double Travel(Sky sky,bool surface){
         var c=Example();c.SetSky(sky);
@@ -61,6 +68,7 @@ internal static partial class Checks {
         return w.D-start;
     }
     static void GroundChecks(){
+        MotionChecks();
         double normal=Travel(Sky.Sun,true),rain=Travel(Sky.Rain,true),storm=Travel(Sky.Storm,true);
         Console.WriteLine("Surface travel per second: sun {0:F2}, rain {1:F2}, downpour {2:F2}",normal,rain,storm);
         Check(storm<rain*.7&&rain<normal*.7&&Travel(Sky.Snow,true)<storm&&

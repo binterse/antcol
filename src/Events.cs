@@ -123,7 +123,7 @@ public partial class Colony {
         PreviousKind=LastKind;LastKind=kind;Incidents++;Quiet=Cooldown;RiskExposure=0;
         if(kind==24)BuryNest();
         else foreach(var a in Workers){
-            PointF p=a.At(a.D);
+            PointF p=Position(a,a.D);
             bool exposed=a.Route==room&&a.D>a.End-60;
             if(r.Area==Zone.Flood)exposed=p.Y>=Map.Room(room).Y-48&&p.Y>480;
             if(r.Area==Zone.Trail)exposed=p.Y<300&&Math.Abs(p.X-x)<160;

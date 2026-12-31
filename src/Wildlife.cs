@@ -9,21 +9,21 @@ internal sealed partial class Scene {
         double h=c.Time%86400/3600;
         double night=c.Local?(c.Night?1:0):Colony.Unit(Math.Min(h-13,24-h));
         if(night<=0)return;
-        using(var b=new LinearGradientBrush(new Rectangle(0,0,1600,380),
-              Color.FromArgb((int)(220*night),7,18,48),Color.FromArgb((int)(110*night),9,16,25),90f))
-            g.FillRectangle(b,0,0,1600,379);
-        Tint(g,Color.FromArgb((int)(37*night),6,9,20),900);
+        ShadeSky(g,c,Color.FromArgb((int)(225*night),7,18,48),Color.FromArgb((int)(155*night),9,16,25));
         if(!c.Mild||c.Biome==2)return;
         for(int i=1;i<=19;i++){
             double t=c.Time*(.4+i*.017);
             float x=i*751%1550+25+(float)Math.Sin(t)*27;
-            float y=250-i*37%105+(float)Math.Cos(t*1.7)*16;
+            float y=c.Surface(x)-38-i*37%105+(float)Math.Cos(t*1.7)*14;
             double glow=night*Colony.Unit(.3+Math.Sin(t*2.7+i));
             if(glow<.04)continue;
-            using(var light=new SolidBrush(Color.FromArgb((int)(40*glow),213,255,94))){
-                g.FillEllipse(light,x-7,y-7,14,14);
+            using(var light=new SolidBrush(Color.FromArgb((int)(12*glow),213,255,94))){
+                for(int r=10;r>=3;r-=2){
+                    light.Color=Color.FromArgb((int)((12-r)*6*glow),213,255,94);
+                    g.FillEllipse(light,x-r,y-r,2*r,2*r);
+                }
                 light.Color=Color.FromArgb((int)(250*glow),250,255,144);
-                g.FillEllipse(light,x-2,y-2,4,4);
+                g.FillEllipse(light,x-1.15f,y-1.15f,2.3f,2.3f);
             }
         }
     }
@@ -85,6 +85,12 @@ internal sealed partial class Scene {
                 g.FillEllipse(Brushes.SlateGray,x-10,y-11,18,16);
                 g.FillEllipse(Brushes.LightSlateGray,x-7,y-9,11,6);
                 return true;
+            case 8:
+                if(!e.Helped)Wood.Needles(g,x,y,remaining);
+                return true;
+            case 12:
+                Wood.Root(g,x-18,y,17,1,true);
+                return true;
             case 3: // Spider patrols the intercepted trail.
                 x+=wave*12;
                 for(int s=-1;s<=1;s+=2)for(int i=0;i<4;i++){
@@ -114,10 +120,7 @@ internal sealed partial class Scene {
                 return true;
             case 20: Beetle(g,x+wave*14,y+4,1);return true;
             case 22:
-                using(var branch=new Pen(Color.SaddleBrown,7)){
-                    g.DrawLine(branch,x-33*remaining,y-10,x+34*remaining,y);
-                    branch.Width=3;g.DrawLine(branch,x,y-5,x+16*remaining,y-22*remaining);
-                }
+                Wood.Twig(g,x,y,(float)(180/Math.PI*Math.Atan2(c.Surface(x+32)-c.Surface(x-32),64)),remaining);
                 return true;
             case 17: case 23:
                 for(int i=0;i<12*remaining;i++){

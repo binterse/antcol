@@ -5,13 +5,14 @@ using System.Drawing;
 namespace Antcol {
 // Each route starts at the same underground junction. Every point is about
 // one scene unit apart. Rendering and movement share the exact same paths.
-internal sealed class Nest {
+internal sealed partial class Nest {
     internal const int Ground=288, Door=800, HubY=342, Count=32;
     internal readonly List<PointF[]> Paths=new List<PointF[]>();
     internal readonly List<int> Fork=new List<int>();
     internal static readonly PointF[] Exit, Spare;
     internal readonly PointF[] Bypass;
     readonly int[,] junction=new int[Count,Count];
+    readonly int[] previousRoom=new int[Count];
     readonly int[] lowest=new int[Count];
     readonly int[] drain=new int[Count];
     internal int Deepest(int rooms){return lowest[rooms-1];}
@@ -20,9 +21,13 @@ internal sealed class Nest {
         Exit=Route(new List<PointF>{new PointF(Door,HubY)},793,319,802,302,Door,Ground-7);
         Spare=Route(new List<PointF>{new PointF(Door,HubY)},850,325,881,Ground);
     }
-    internal Nest(uint seed,int rebuilt){
+    internal Nest(uint seed,int rebuilt,bool avoidStones=true){
+        ShapeGround(seed);
         if(seed==0)Legacy();
-        else Generate(seed,rebuilt);
+        else {
+            Generate(seed,rebuilt);
+            if(avoidStones)FitToSoil();
+        }
         var refuge=Room(3);
         int side=refuge.X<Door?-1:1;
         Bypass=Route(new List<PointF>{new PointF(Door,HubY)},Door+side*42,365,
@@ -37,7 +42,12 @@ internal sealed class Nest {
                 floor=Math.Max(floor,p.Y);
             }
             drain[i]=i==0||downhill&&Room(i).Y>Room(drain[i-1]).Y?i:drain[i-1];
-            for(int j=0;j<=i;j++)junction[i,j]=junction[j,i]=FindFork(i,j);
+            previousRoom[i]=-1;
+            for(int j=0;j<=i;j++){
+                int fork=FindFork(i,j);
+                junction[i,j]=junction[j,i]=fork;
+                if(j<i&&fork==Paths[j].Length-1)previousRoom[i]=j;
+            }
         }
     }
     // The original routes are used once to measure progress through an old save.
@@ -136,6 +146,7 @@ internal sealed class Nest {
                 if(road[j].Y<325||road[j].Y>811){clear=false;break;}
             }
             if(!clear)continue;
+            parents[Paths.Count]=parent;
             Fork.Add(index);Paths.Add(road);
             return;
         }
@@ -167,6 +178,19 @@ internal sealed class Nest {
     }
     internal int Common(int a,int b){
         return a<0||b<0?0:junction[a,b];
+    }
+    // A longer route can run through the centre of one or more earlier
+    // chambers. Use the same offset whichever route the worker has selected.
+    internal double RoomSpread(int route,double distance,int rooms,double dig){
+        for(int i=route;i>=0;i=previousRoom[i]){
+            double delta=distance-(Paths[i].Length-1);
+            if(delta>=26)break;
+            if(delta<=-26)continue;
+            double u=1-Math.Abs(delta)/26;
+            double size=i<rooms?1:Colony.Unit((dig-.82)/.18);
+            return size*u*u*(3-2*u);
+        }
+        return 0;
     }
     int FindFork(int a,int b){
         var p=Paths[a];var q=Paths[b];int i=0;

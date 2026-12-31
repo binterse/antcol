@@ -22,9 +22,9 @@ internal static class Preview {
         using(var ui=new Overlay(night,scene,new WeatherService()){WallpaperReady=true}){
             ui.Render(g,b.Size);
             b.Save("artifacts/rescue.png",ImageFormat.Png);
-            foreach(int kind in new[]{3,9,15,17,20,22,23}){
+            foreach(int kind in new[]{3,8,9,12,15,17,20,22,23}){
                 night.Emergency.Kind=kind;
-                night.Emergency.Room=kind==20?2:kind==17||kind==23?0:-1;
+                night.Emergency.Room=kind==12?4:kind==20?2:kind==17||kind==23?0:-1;
                 ui.Render(g,b.Size);
             }
         }
@@ -59,6 +59,11 @@ internal static class Preview {
         for(int i=0;i<240;i++)flood.Step(.5);
         flood.Start(1);scene.Draw(g,flood,b.Size);
         b.Save("artifacts/flood.png",ImageFormat.Png);
+        var dusk=Colony.Create(907);dusk.Rooms=Nest.Count;dusk.Biome=1;dusk.Time=16*3600;
+        dusk.WestBank=13;dusk.EastBank=9;
+        dusk.Protection[(int)Zone.Roof]=1;dusk.ProtectedRoom[(int)Zone.Roof]=4;
+        scene.Draw(g,dusk,b.Size);
+        b.Save("artifacts/woodland-night.png",ImageFormat.Png);
     }
  }
 }

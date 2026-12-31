@@ -21,15 +21,26 @@ public partial class Colony {
     internal bool CanDig {get{return Rooms<Nest.Count && Emergency==null && Building<0 && !Blocked && Food>=.75;}}
     internal int OpenRooms {get{return Rooms==Nest.Count&&Recycle>=172800?Rooms-1:Rooms;}}
     internal float Surface(float x){
-        double d=Math.Abs(x-Nest.Door);
-        double bank=x<Nest.Door?WestBank:EastBank;
-        double slope=Math.Max(0,1-Math.Abs(d-28)/21);
-        return Nest.SoilY(x)-(float)(bank*slope*slope*(3-2*slope));
+        float y=Map.LandY(x);
+        float d=Math.Abs(x-Nest.Door);
+        if(d>66)return y;
+        bool west=x<Nest.Door;
+        double crest=west?24:31;
+        double slope=Unit(d<crest?(d-4)/(crest-4):1-(d-crest)/(west?41:28));
+        double bank=(west?WestBank:EastBank)*slope*slope*(3-2*slope);
+        double rim=Protected(Zone.Flood)?5*Unit(1-Math.Abs(d-13)/14):0;
+        return y-(float)(bank*Map.BankTexture(x)+rim);
     }
     internal PointF Position(Worker a,double distance){
         PointF p=a.At(distance);
-        if(a.Route<0 && distance>=(a.Exit==0?Nest.Exit.Length:Nest.Spare.Length)-1)
-            p.Y=Surface(p.X);
+        if(a.Route<0){
+            int end=(a.Exit==0?Nest.Exit.Length:Nest.Spare.Length)-1;
+            if(distance>=end)p.Y=Surface(p.X);
+            else if(distance>end-9){
+                PointF mouth=a.Exit==0?Nest.Exit[end]:Nest.Spare[end];
+                p.Y+=(float)((Surface(mouth.X)-mouth.Y)*(1-(end-distance)/9));
+            }
+        }
         return p;
     }
     void Excavate(Worker a){

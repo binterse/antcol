@@ -16,6 +16,8 @@ public class Crumb {
 }
 public class Worker {
     internal Nest Map;
+    // Transient gait and presentation state. No extra fields in colony saves.
+    internal double Effort=1, Following=1, Heading, FacingAt=-1;
     public int Id, Route, Goal, Seek, Load;
     public double D, Wait, Lifetime, Gait;
     public int TargetX, Exit, Direction=1;
@@ -29,7 +31,7 @@ public class Worker {
         if(dist<road.Length-1)return Nest.At(road,dist);
         int start=Exit==0?800:881;
         float x=start+Math.Sign(TargetX-start)*(float)(dist-road.Length+1);
-        return new PointF(x,Nest.SoilY(x));
+        return new PointF(x,Map.LandY(x));
     }
     internal double End {
         get { return Route>=0?Map.Paths[Route].Length-1:
@@ -54,15 +56,17 @@ public partial class Colony {
     public long Updated;
     public uint Seed=234087;
     public uint LayoutSeed;
+    public int LayoutVersion;
     internal Nest Map;
     internal void PrepareMap(){
-        bool migrate=LayoutSeed==0;
-        if(migrate)LayoutSeed=Seed;
+        bool legacy=LayoutSeed==0;
+        Nest old=legacy||LayoutVersion==0?new Nest(LayoutSeed,Rebuilt,false):null;
+        if(legacy)LayoutSeed=Seed;
         Map=new Nest(LayoutSeed,Rebuilt);
-        Nest old=migrate?new Nest(0,0):null;
+        LayoutVersion=1;
         foreach(var w in Workers){
             w.Map=Map;
-            if(migrate&&w.Route>=0){
+            if(old!=null&&w.Route>=0){
                 // Preserve both in-flight loads and fractional progress, even
                 // when the destination is a partially excavated passage.
                 double f=Unit(w.D/(old.Paths[w.Route].Length-1));
@@ -80,7 +84,7 @@ public partial class Colony {
     internal static double Unit(double v){return Math.Max(0,Math.Min(1,v));}
     internal static Colony Create(uint seed){
         var c=new Colony{Seed=seed==0?1:seed};
-        c.LayoutSeed=c.Seed;
+        c.LayoutSeed=c.Seed;c.LayoutVersion=1;
         c.PrepareMap();
         c.PrepareNursery();
         c.Log("The queen has settled beneath the meadow.");
@@ -241,9 +245,11 @@ public partial class Colony {
     void Move(Worker a,double dt){
         if(a.Stranded || OnPost(a))return;
         double baseSpeed=15+a.Id%9*1.35;
+        bool detailed=dt<=1;
         // A split step always stops at a junction or delivery before it can continue.
         for(int turns=0;turns<32&&dt>.000001;turns++){
             double rest=Math.Min(a.Wait,dt);a.Wait-=rest;dt-=rest;
+            if(rest>0)a.Effort=0;
             if(dt<=0)break;
             bool outbound=a.Route==a.Goal;
             double speed=baseSpeed*Pace(a)*(a.Load==0?1:.82);
@@ -251,9 +257,13 @@ public partial class Colony {
             if(a.Post>0)speed*=1.38;
             double target=outbound?(a.Route==Rooms?Cut:a.End):Map.Common(a.Route,a.Goal);
             if(!outbound&&target>a.D)target=a.D;
-            double length=Math.Abs(a.D-target),delta=Math.Min(dt*speed,length);
+            double length=Math.Abs(a.D-target);
             a.Direction=a.D<=target?1:-1;
-            a.D+=a.Direction*delta;a.Gait=(a.Gait+delta*.99)%6.283185;dt-=delta/speed;
+            // Long catch-up steps use the average pace instead of sampling one
+            // momentary hesitation for the duration of a whole trip.
+            if(detailed&&length>0)speed*=WalkingEffort(a,dt,length,outbound);
+            double delta=Math.Min(dt*speed,length);
+            a.D+=a.Direction*delta;a.Gait=(a.Gait+delta*(.88+.035*(a.Id%5)))%6.283185;dt-=delta/speed;
             if(delta<length)break;
             if(outbound){
                 if(OnPost(a)){a.Wait=0;break;}
@@ -299,6 +309,7 @@ public partial class Colony {
             if(Meals[i].Age>7200)Meals.RemoveAt(i);
         }
         int count=Workers.Count;
+        if(dt<=1)SpaceOnTrails();
         Food=Math.Max(0,Food-(count+.8)*dt*activity/49200*(Weather==Sky.Heat?1.65:1));
         Hungry=Food>0?Math.Max(0,Hungry-dt*3):Hungry+dt*activity;
         for(int i=count-1;i>=0;i--){
