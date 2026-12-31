@@ -9,7 +9,7 @@ Use a 64-bit PowerShell session in this checkout. `build.ps1` compiles the WinFo
 | `.\build.ps1 -Test` | Offline simulation, saves, recovery, food, winter, incidents and two accelerated years |
 | `.\build.ps1 -Preview` | Seeded scene and UI captures under `artifacts` |
 | `.\build.ps1 -WeatherTest` | Two public requests using the Stockholm example |
-| `.\build.ps1 -DesktopTest` | Temporarily attaches a wallpaper, shows the overlay, exercises feeding and Escape, then disposes and reconnects the app's own wallpaper surface |
+| `.\build.ps1 -DesktopTest` | Checks Explorer layer order, switches wallpaper off and on, exercises feeding and Escape, then tests reconnection and the saved off setting across restarts |
 | `.\build.ps1 -RebuildIcon` | Regenerates the icon from the vector mark |
 
 The switches can be combined. Run desktop checks with the normal instance closed and the desktop available. The integration test takes focus briefly. Test saves use isolated folders in `artifacts`. No test requests the device location.
@@ -17,18 +17,19 @@ The switches can be combined. Run desktop checks with the normal instance closed
 ## Implementation
 
 - `Program.cs` owns the timer, notification icon, two views and single-instance events. Elapsed time comes from the Windows unbiased interrupt clock. An unexpected gap of 15 seconds or more is discarded. The simulation never calculates elapsed time from the date of the save.
-- `Desktop.cs` attaches a nonactivating child beneath the icon view. It checks the current shell window and display bounds and can recreate the child. The app uses Explorer implementation details. Shell changes may require updates.
-- `Nest.cs` defines center lines shared by workers and excavation. Distances to common junctions are precomputed. `Terrain.cs` rasterizes only the portion of the map where excavation is possible. `Scene.cs` draws articulated ants and atmospheric effects over the cached terrain.
+- `Desktop.cs` attaches a nonactivating child beneath the icon view. On a raised desktop it requests the separate Explorer backdrop and verifies that the Antcol layer is between the icons and that backdrop. The app retries only while wallpaper is enabled. Explorer implementation details may change.
+- `Nest.cs` generates center lines from a saved seed independent of the simulation clock. Branches join existing passages and share their exact points up to each fork. Old saves transfer workers by fractional route progress. Rebuilding changes only the terminal gallery. `Terrain.cs` caches the carved map and `Scene.cs` draws the workers over it.
+- `Ground.cs` models walking conditions, entrance runoff, puddles and soil saturation. `Water.cs` follows a downhill route through open passages. Saturation of 60% makes groundwater seepage eligible on the shared incident clock. It must fall below 22% before another seepage incident can occur. A flash flood is a separate storm hazard.
 - `Colony.cs` tracks individual workers, reservations, returning loads, food and excavation. A unit leaves a surface pile at pickup and reaches storage only when the carrier arrives. Digging and incubation use active seconds and slow down in the cold.
 - `Events.cs` samples one eligible risk at a time, excluding the previous type. The 26 scenarios share six response systems covering roofs, flooding, entrances, trails, heat and food stores. Protection wears down over 40 active days.
 - `Defence.cs` assigns up to eight positions at an attack. Travel and contact precede combat. A successful hunt places a recoverable food source on the surface or in a room. `Nursery.cs` keeps egg inventories and reconstructs initial roles for older saves.
 - `Interaction.cs` handles clicks and drags on the scene. The gesture is bound to the incident present on mouse-down. A newly rolled warning can be viewed after a jump or left to resolve during the next one.
 - `Storage.cs` flushes a temporary file before replacing the main save and retaining a backup. `Weather.cs` ignores stale responses when the selected place changes. Simulated presets work without network calls.
-- `Overlay.cs` uses the very same colony instance as the wallpaper. Its controls are confined to the interactive window. Switching away for a couple of seconds returns to wallpaper mode.
+- `Overlay.cs` shares the colony instance with the wallpaper. Only the interactive window has a taskbar button. A second launch passes foreground permission to the same executable when possible. The controls wait up to 12 seconds for initial focus and hide two seconds after you switch away.
 
 ## Interpreting the checks
 
-After building the tests, run `artifacts\Checks.exe patrol` for the targeted brood, defence and gesture checks. The `week=PATH` argument reads a supplied save and runs 168 jumps in memory without intervention. The regular suite includes 24 fresh colonies per feeding schedule using 30-second steps.
+After building the tests, run `artifacts\Checks.exe patrol` for the targeted brood, defence and gesture checks. Use `artifacts\Checks.exe ground` for seeded layouts, migration, walking speed, runoff rendering, wet spells and drainage. The `week=PATH` argument reads a supplied save and runs 168 jumps in memory without intervention. The regular suite includes 24 fresh colonies per feeding schedule using 30-second steps.
 
 The two-year run uses five-minute steps. It checks population bounds, incident spacing, recovery and tunnel reuse. It approximates individual movements. Fine-grained delivery tests run separately. Neither run measures the resources consumed by eight real hours of continuous desktop use.
 

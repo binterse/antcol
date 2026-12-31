@@ -10,10 +10,11 @@ internal sealed class Terrain : IDisposable {
     static readonly string[] Files={"meadow.png","moss.png","dune.png"};
     static readonly int[] Start={1,316,629}, End={283,588,900}, Soil={331,286,308};
     internal Bitmap Image;
+    Nest map;
     int land=-1,season=-1,shape=-1;
     public void Dispose(){
         if(Image!=null)Image.Dispose();
-        Image=null;land=-1;
+        Image=null;map=null;land=-1;
     }
     static void Source(Graphics g,string file,RectangleF dest,float y,float h){
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(file))
@@ -37,7 +38,7 @@ internal sealed class Terrain : IDisposable {
     internal Bitmap Get(Colony c){
         int l=c.Biome,s=(int)Math.Round(c.Snow*4);
         int k=c.Rooms*1000+(int)(c.Dig*64)+(c.Protected(Zone.Entry)?100:0)+(c.Protected(Zone.Roof)?200:0)+(c.Protected(Zone.Flood)?400:0);
-        if(land==l&&season==s&&shape==k)return Image;
+        if(land==l&&season==s&&shape==k&&map==c.Map)return Image;
         if(Image==null)Image=new Bitmap(Width,Height,PixelFormat.Format32bppPArgb);
         using(Graphics g=Graphics.FromImage(Image)){
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
@@ -72,7 +73,7 @@ internal sealed class Terrain : IDisposable {
             }
         }
         Carve(c,Image);
-        land=l;season=s;shape=k;
+        land=l;season=s;shape=k;map=c.Map;
         return Image;
     }
     static void Mound(Graphics g,int x,int height){
@@ -128,14 +129,14 @@ internal sealed class Terrain : IDisposable {
         var field=new Pixel[W*H];
         Tube(field,Nest.Exit,0,Nest.Exit.Length-1,6.7);
         if(c.Protected(Zone.Entry))Tube(field,Nest.Spare,0,Nest.Spare.Length-1,5.1);
-        if(c.Protected(Zone.Roof))Tube(field,Nest.Bypass,0,Nest.Bypass.Length-1,5.5);
+        if(c.Protected(Zone.Roof))Tube(field,c.Map.Bypass,0,c.Map.Bypass.Length-1,5.5);
         for(int n=0;n<Nest.Count&&n<=c.Rooms;n++){
-            PointF[] road=Nest.Paths[n];int end=n==c.Rooms?(int)c.Cut:road.Length-1;
-            Tube(field,road,Nest.Fork[n],end,n<5?6.65:6.1);
+            PointF[] road=c.Map.Paths[n];int end=n==c.Rooms?(int)c.Cut:road.Length-1;
+            Tube(field,road,c.Map.Fork[n],end,n<5?6.65:6.1);
             if(n>=c.Rooms&&c.Dig<.82)continue;
             PointF p=road[road.Length-1];
             float t=n==c.Rooms?(float)((c.Dig-.82)/.18):1;
-            float w=(n==3?43:32+5*(n%3))*t,h=(n==3?21:15+3*(n%2))*t;
+            float w=(n==3?43:31+(int)p.Y%12)*t,h=(n==3?21:14+(int)p.X%6)*t;
             Stamp(field,p.X,p.Y,w,h);
             Stamp(field,p.X-w*.34f,p.Y+2,w*.78f,h*.90f);
             Stamp(field,p.X+w*.38f,p.Y+1,w*.69f,h*.93f);

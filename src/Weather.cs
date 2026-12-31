@@ -77,7 +77,7 @@ internal class WeatherService {
         try{
             var data=await Current(c.Lat,c.Lon);
             if(generation!=token||!c.Local)return;
-            c.SetWeather(data.SkyType(),(int)Math.Round(data.temperature_2m),data.wind_speed_10m);
+            c.SetWeather(data.SkyType(),(int)Math.Round(data.temperature_2m),data.wind_speed_10m,data.precipitation);
             c.Night=data.is_day==0;c.Updated=DateTime.UtcNow.Ticks;c.Stale=false;
             next=Shell.AwakeSeconds+900;Notice="";
         }catch(Exception){

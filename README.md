@@ -15,7 +15,9 @@ Download the source ZIP from **Code → Download ZIP** and extract it, or clone 
 .\Antcol.exe
 ```
 
-Look for the pale green ant near the clock, including the hidden icons under the arrow. The first launch starts the wallpaper quietly. Click the ant or launch the executable again to open the interactive view. Press **Esc** to return to work. Right-click the ant for shortcuts, pause and exit. Antcol does not install a startup task or change the Windows wallpaper setting.
+Starting Antcol opens the controls. Use the **Desktop wallpaper** switch at the lower left. It starts on and remembers your choice. Press **Esc** to close the controls, then **Win + D** to see the living nest behind the icons on your primary screen. Press **Win + D** again to restore your windows.
+
+Click the pale green ant near the clock to reopen Antcol. It may be under the hidden icons arrow. Right-click it to toggle the wallpaper, pause, or exit. Turning off the wallpaper reveals your Windows background while the colony keeps running. Exiting Antcol stops the simulation and removes its wallpaper. Antcol leaves the Windows wallpaper setting and startup programs alone.
 
 | Control | What happens |
 | --- | --- |
@@ -27,11 +29,14 @@ Look for the pale green ant near the clock, including the hidden icons under the
 | **Journal** | Check excavation, food, moisture, recent losses and repairs. |
 | **Esc** | Hide the controls. Deliveries and excavations continue in the same colony. |
 
-To open the controls immediately, run `.\Antcol.exe --open`. To stop a running copy before rebuilding, run `.\Antcol.exe --exit` and wait for the ant icon to disappear. Only one instance runs per Windows session.
+Use `.\Antcol.exe --background` to start quietly with your saved wallpaper choice. Launching the executable again or using `--open` shows the controls. To stop a running copy before rebuilding, run `.\Antcol.exe --exit` and wait for the ant icon to disappear. Only one instance runs per Windows session.
 
 ## How the colony lives
 
 - Workers extend a tunnel only when they reach its end. They carry soil to the surface and build banks that slow flash flooding. Wind and rain erode the banks.
+- Each colony has its own winding shafts and side passages. Workers can branch off partway along a tunnel. Once the nest is full, an old gallery periodically closes to new traffic. When it empties the ants dig a new route. Older saves get a new layout once, retaining chamber numbers, workers, loads and progress.
+- Temperature, wind and rain change walking speed immediately. Deep rooms shelter the ants, while mud and standing water slow them down. Check **Journal** for surface pace relative to a mild day and soil saturation.
+- Rain and thawing snow trickle down a sloping passage and pool at the bottom. Puddles subside over minutes. The ground can stay wet for hours between showers. Prolonged saturation can cause groundwater flooding in the lowest chambers. Workers move the brood uphill and build a barrier after a flood. Ordinary runoff does not consume an incident.
 - Successful foragers leave a scent at food sources. Other workers follow stronger scents first. Rain washes the scent away faster.
 - Workers carry pale eggs from the queen to the nursery. Heat, cold and flooding can force them to relocate the brood. Only eggs delivered to a safe chamber can hatch.
 - Soldiers have copper heads and larger jaws. Roughly one in ten ants is a soldier. Only soldiers can attack, and up to eight can reach a threat at once. A defeated insect becomes a food pile where it fell, even inside a chamber. Workers carry portions back to the pantry. Larger animals such as toads are driven away.

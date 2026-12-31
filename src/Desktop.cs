@@ -28,6 +28,7 @@ internal static class Shell {
     [DllImport("user32.dll")] internal static extern bool InvalidateRect(IntPtr h,IntPtr rc,bool erase);
     [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] internal static extern bool AllowSetForegroundWindow(int processId);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] internal static extern int RegisterWindowMessage(string message);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd,StringBuilder sb,int n);
     [DllImport("user32.dll")] internal static extern bool DestroyIcon(IntPtr h);
@@ -41,7 +42,7 @@ internal static class Shell {
         // Measure the actual union of opaque windows, including tiled windows.
         using(var free=new Region(area)) using(var matrix=new System.Drawing.Drawing2D.Matrix()){
             IntPtr h=IntPtr.Zero;
-            for(int n=0;n<512;n++){
+            for(int n=0;n<2048;n++){
                 h=FindWindowEx(IntPtr.Zero,h,null,null);
                 if(h==IntPtr.Zero || Class(h)=="Progman")break;
                 if(!IsWindowVisible(h)||IsIconic(h)||(GetWindowLong(h,-20)&0x80020)!=0)continue;
@@ -60,7 +61,7 @@ internal static class Shell {
 
 // Created directly in the desktop host. No writes to the wallpaper setting, no input hooks.
 internal sealed class DesktopSurface : NativeWindow, IDisposable {
-    internal IntPtr Host,Icons;
+    internal IntPtr Host,Icons,Backdrop;
     internal Rectangle Area;
     internal bool Raised;
     internal int Paints;
@@ -70,29 +71,35 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable {
     internal bool Attached {
         get {return Handle!=IntPtr.Zero && Shell.IsWindow(Handle) && Shell.GetParent(Handle)==Host
            && Shell.IsWindow(Icons) && Shell.IsWindowVisible(Handle) && Area==Screen.PrimaryScreen.Bounds
-           && (!Raised || Shell.GetWindow(Handle,3)==Icons);}
+           && (!Raised || (Shell.GetWindow(Handle,3)==Icons && Shell.IsWindowVisible(Backdrop)
+               && Shell.FindWindowEx(Host,Handle,"WorkerW",null)==Backdrop));}
     }
     internal bool Attach(){
         Dispose();
         IntPtr prog=Shell.Progman;
         if(prog==IntPtr.Zero){ Status="Desktop unavailable";return false; }
         Raised=(Shell.GetWindowLong(prog,-20)&0x00200000)!=0;
-        Icons=Shell.Child(prog,"SHELLDLL_DefView"); Host=IntPtr.Zero;
-        if(Raised && Icons!=IntPtr.Zero && (Shell.GetWindowLong(Icons,-20)&0x80000)!=0)Host=prog;
-        else {
-            // Older Explorer creates a separate wallpaper host on demand.
+        // A layered DefView can still paint the static wallpaper itself. Ask
+        // Explorer to split the backdrop out before inserting our surface.
+        if(!Raised || !Shell.IsWindowVisible(Shell.Child(prog,"WorkerW"))){
             IntPtr unused;
-            Shell.SendMessageTimeout(prog,0x052C,(IntPtr)0xD,IntPtr.Zero,2,500,out unused);
+            if(!Raised)Shell.SendMessageTimeout(prog,0x052C,(IntPtr)0xD,IntPtr.Zero,2,500,out unused);
             Shell.SendMessageTimeout(prog,0x052C,(IntPtr)0xD,(IntPtr)1,2,500,out unused);
+        }
+        Icons=Shell.Child(prog,"SHELLDLL_DefView"); Host=Backdrop=IntPtr.Zero;
+        if(Raised && Icons!=IntPtr.Zero){
+            Backdrop=Shell.Child(prog,"WorkerW");
+            if(Shell.IsWindowVisible(Backdrop) && (Shell.GetWindowLong(Icons,-20)&0x80000)!=0)Host=prog;
+        }else {
+            // Older Explorer creates a separate top-level wallpaper host.
             IntPtr parent=IntPtr.Zero;
-            for(int i=0;i<512;i++){
+            for(int i=0;i<2048;i++){
                 parent=Shell.FindWindowEx(IntPtr.Zero,parent,null,null);
                 if(parent==IntPtr.Zero)break;
                 var iconView=Shell.Child(parent,"SHELLDLL_DefView");
                 if(iconView==IntPtr.Zero)continue;
                 Icons=iconView;
-                if(Raised && parent==prog)Host=prog;
-                else {
+                if(parent!=prog || !Raised){
                     Raised=false;
                     var worker=Shell.FindWindowEx(IntPtr.Zero,parent,"WorkerW",null);
                     Shell.Rect wr;
@@ -114,8 +121,9 @@ internal sealed class DesktopSurface : NativeWindow, IDisposable {
             !Shell.SetWindowPos(Handle,Raised?Icons:IntPtr.Zero,origin.X,origin.Y,Area.Width,Area.Height,0x50)){
             Status="Could not attach wallpaper";Dispose();return false;
         }
+        if(!Attached){Status="Wallpaper layer unavailable";Dispose();return false;}
         Status=String.Format("Windows {0} · {1}×{2} · {3}",Shell.Class(Host),Area.Width,Area.Height,Raised?"layered":"child");
-        Refresh();return Attached;
+        Refresh();return true;
     }
     internal void Refresh(){ if(Handle!=IntPtr.Zero) Shell.InvalidateRect(Handle,IntPtr.Zero,false); }
     protected override void WndProc(ref Message m){

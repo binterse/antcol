@@ -15,6 +15,7 @@ public class Crumb {
     public double Age,Trail;
 }
 public class Worker {
+    internal Nest Map;
     public int Id, Route, Goal, Seek, Load;
     public double D, Wait, Lifetime, Gait;
     public int TargetX, Exit, Direction=1;
@@ -23,7 +24,7 @@ public class Worker {
     public int Post;
     internal bool Nurse {get{return !Soldier && Id%5==2;}}
     internal PointF At(double dist) {
-        if(Route>=0)return Nest.At(Nest.Paths[Route],dist);
+        if(Route>=0)return Nest.At(Map.Paths[Route],dist);
         PointF[] road=Exit==0?Nest.Exit:Nest.Spare;
         if(dist<road.Length-1)return Nest.At(road,dist);
         int start=Exit==0?800:881;
@@ -31,7 +32,7 @@ public class Worker {
         return new PointF(x,Nest.SoilY(x));
     }
     internal double End {
-        get { return Route>=0?Nest.Paths[Route].Length-1:
+        get { return Route>=0?Map.Paths[Route].Length-1:
           (Exit==0?Nest.Exit.Length:Nest.Spare.Length)-1+Math.Abs(TargetX-(Exit==0?800:881)); }
     }
 }
@@ -47,10 +48,28 @@ public partial class Colony {
     public int Temperature=21;
     public double Wind=2;
     public bool Night,Local,Paused,Eco=true,Stale;
+    public bool WallpaperDisabled;
     public string Place="";
     public double Lat,Lon;
     public long Updated;
     public uint Seed=234087;
+    public uint LayoutSeed;
+    internal Nest Map;
+    internal void PrepareMap(){
+        bool migrate=LayoutSeed==0;
+        if(migrate)LayoutSeed=Seed;
+        Map=new Nest(LayoutSeed,Rebuilt);
+        Nest old=migrate?new Nest(0,0):null;
+        foreach(var w in Workers){
+            w.Map=Map;
+            if(migrate&&w.Route>=0){
+                // Preserve both in-flight loads and fractional progress, even
+                // when the destination is a partially excavated passage.
+                double f=Unit(w.D/(old.Paths[w.Route].Length-1));
+                w.D=Math.Min(f*w.End,w.Route==Rooms?Cut:w.End);
+            }
+        }
+    }
     public List<Crumb> Meals=new List<Crumb>();
     public List<Worker> Workers=new List<Worker>();
     public List<string> History=new List<string>();
@@ -61,6 +80,8 @@ public partial class Colony {
     internal static double Unit(double v){return Math.Max(0,Math.Min(1,v));}
     internal static Colony Create(uint seed){
         var c=new Colony{Seed=seed==0?1:seed};
+        c.LayoutSeed=c.Seed;
+        c.PrepareMap();
         c.PrepareNursery();
         c.Log("The queen has settled beneath the meadow.");
         for(int i=0;i<24;i++){
@@ -75,7 +96,7 @@ public partial class Colony {
         return c;
     }
     Worker Hatch(){
-        Worker a=new Worker{Id=++Serial,Route=1,Goal=1,Lifetime=86400*(7+Rand()*13),Gait=Rand()*10};
+        Worker a=new Worker{Map=Map,Id=++Serial,Route=1,Goal=1,Lifetime=86400*(7+Rand()*13),Gait=Rand()*10};
         a.Soldier=Soldiers<(Workers.Count+1)/10;
         a.Route=a.Goal=Brood;
         a.D=a.End-4;Workers.Add(a);return a;
@@ -90,18 +111,19 @@ public partial class Colony {
         Local=false;Stale=false;Night=false;Updated=0;Lat=Lon=0;Place="";
         SetWeather(sky,new int[]{21,16,13,16,12,34,-5}[(int)sky],new int[]{2,3,4,11,15,2,3}[(int)sky]);
     }
-    internal void SetWeather(Sky sky,int temp,double wind){
+    internal void SetWeather(Sky sky,int temp,double wind,double precipitation=-1){
         if(Weather!=sky && sky==Sky.Storm && DryPeriod>=1800)StormUsed=false;
         if(sky==Sky.Storm)DryPeriod=0;
         Weather=sky;Temperature=temp;Wind=wind;
+        RainPower=sky==Sky.Storm?1:sky!=Sky.Rain?0:precipitation<0?.46:.24+.46*Unit(precipitation/2.5);
     }
     internal bool Rain {get{return Weather==Sky.Storm||Weather==Sky.Rain;}}
     internal bool Mild {get{return Temperature>=16&&Temperature<=27&&!Rain&&Wind<7;}}
     internal bool Dark {get{return Local?Night:Hour>=20||Hour<5;}}
-    internal int Brood {get{return Water>.08||Issue(Zone.Flood)?1:(Cold>.5||Issue(Zone.Heat)||Protected(Zone.Heat)?Math.Min(6,Rooms-1):2);}}
+    internal int Brood {get{return Water>.08||Saturation>.72||Issue(Zone.Flood)?1:(Cold>.5||Issue(Zone.Heat)||Protected(Zone.Heat)?Math.Min(6,Rooms-1):2);}}
     internal int Capacity {get{return Math.Min(Limit,8+Rooms*8+(int)Math.Ceiling(4*Rooms*Unit(NurseryHours/24)));}}
     internal int Tip {get{return Math.Min(Rooms,Nest.Count-1);}}
-    internal double Cut {get{return Nest.Fork[Tip]+(Nest.Paths[Tip].Length-1-Nest.Fork[Tip])*Unit(Dig/.82);}}
+    internal double Cut {get{return Map.Fork[Tip]+(Map.Paths[Tip].Length-1-Map.Fork[Tip])*Unit(Dig/.82);}}
     internal bool Drop(int x,bool gift,int source=0){
         if(Meals.Count>=12)return false;
         Crumb m=new Crumb{Id=++Serial,X=Math.Max(20,Math.Min(x,1580)),Units=gift?5:3,Gift=gift};
@@ -178,12 +200,13 @@ public partial class Colony {
         if(CanDig && (a.Id%6==1 || Rand()<.035)){a.Goal=Rooms;return;}
         if(a.Id%7==0 && a.Route>=0 && Cold<.55&&!Blocked&&(!Dark||Rand()<.22)){
             a.Goal=-1;a.TargetX=155+Roll(1290);
+            if(surfaceSpeed<.7)a.TargetX=Nest.Door+(int)((a.TargetX-Nest.Door)*surfaceSpeed);
             if(Protected(Zone.Trail))a.TargetX=480+Roll(258);
             return;
         }
-        a.Goal=Roll(Rooms);
+        a.Goal=Roll(OpenRooms);
         if(Cold>.6)a.Goal=Math.Max(3,a.Goal);
-        if(a.Goal==a.Route)a.Goal=(a.Goal+1)%Rooms;
+        if(a.Goal==a.Route)a.Goal=(a.Goal+1)%OpenRooms;
     }
     void Arrive(Worker a){
         a.Wait=.5+Rand()*3;
@@ -217,17 +240,16 @@ public partial class Colony {
     }
     void Move(Worker a,double dt){
         if(a.Stranded || OnPost(a))return;
-        double speed=(15+a.Id%9*1.35)*(1-Cold*.66)*(a.Load==0?1:.82);
-        if(Weather==Sky.Heat && a.Route<0)speed*=.75;
-        if(WaitingForHelp(a))speed*=.48;
-        if(a.Seek>0)speed*=1.32;
-        if(a.Post>0)speed*=1.38;
+        double baseSpeed=15+a.Id%9*1.35;
         // A split step always stops at a junction or delivery before it can continue.
         for(int turns=0;turns<32&&dt>.000001;turns++){
             double rest=Math.Min(a.Wait,dt);a.Wait-=rest;dt-=rest;
             if(dt<=0)break;
             bool outbound=a.Route==a.Goal;
-            double target=outbound?(a.Route==Rooms?Cut:a.End):Nest.Common(a.Route,a.Goal);
+            double speed=baseSpeed*Pace(a)*(a.Load==0?1:.82);
+            if(a.Seek>0)speed*=1.32;
+            if(a.Post>0)speed*=1.38;
+            double target=outbound?(a.Route==Rooms?Cut:a.End):Map.Common(a.Route,a.Goal);
             if(!outbound&&target>a.D)target=a.D;
             double length=Math.Abs(a.D-target),delta=Math.Min(dt*speed,length);
             a.Direction=a.D<=target?1:-1;
@@ -256,6 +278,7 @@ public partial class Colony {
         Cold+=((Temperature<=1?1:Temperature>=9?0:(9-Temperature)/8.0)-Cold)*(1-Math.Exp(-dt/240));
         Snow+=((Weather==Sky.Snow||Temperature<0?1:0)-Snow)*(1-Math.Exp(-dt/(Temperature>2?100:38)));
         Wet+=((Rain?1:Weather==Sky.Heat?.04:Biome==1?.55:Biome==2?.20:.36)-Wet)*(1-Math.Exp(-dt/900));
+        UpdateGround(dt);
         double activity=1-.78*Cold;
         NextFood-=dt;
         if(NextFood<=0){
@@ -279,7 +302,7 @@ public partial class Colony {
         Food=Math.Max(0,Food-(count+.8)*dt*activity/49200*(Weather==Sky.Heat?1.65:1));
         Hungry=Food>0?Math.Max(0,Hungry-dt*3):Hungry+dt*activity;
         for(int i=count-1;i>=0;i--){
-            var a=Workers[i];a.Lifetime-=dt*activity;
+            var a=Workers[i];a.Map=Map;a.Lifetime-=dt*activity;
             if(a.Lifetime<=0||Hungry>14400&&Rand()<dt/26000){
                 ReleaseClaim(a);
                 Workers.RemoveAt(i);
@@ -302,10 +325,11 @@ public partial class Colony {
         if(Rooms==Nest.Count){
             Recycle+=effort;
             if(Recycle>=172800){
-                // Only reclaim an unoccupied terminal branch.
+                // Stop dispatching traffic first. Let active deliveries finish.
                 foreach(var a in Workers)if(a.Route==Rooms-1||a.Goal==Rooms-1)return;
                 foreach(var m in Meals)if(m.Route==Rooms-1)return;
                 Recycle=0;Rooms--;Dig=0;Rebuilt++;
+                PrepareMap();
                 Log("An old tunnel has filled in. The workers are digging again.");
             }
         }

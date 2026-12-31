@@ -19,6 +19,7 @@ public partial class Colony {
         } finally {Paused=paused;skipping=false;}
     }
     internal bool CanDig {get{return Rooms<Nest.Count && Emergency==null && Building<0 && !Blocked && Food>=.75;}}
+    internal int OpenRooms {get{return Rooms==Nest.Count&&Recycle>=172800?Rooms-1:Rooms;}}
     internal float Surface(float x){
         double d=Math.Abs(x-Nest.Door);
         double bank=x<Nest.Door?WestBank:EastBank;
@@ -33,7 +34,7 @@ public partial class Colony {
     }
     void Excavate(Worker a){
         // A bite first extends the gallery, then hollows out a chamber.
-        double softness=1-.55*Math.Abs(Wet-.4);
+        double softness=(1-.55*Math.Abs(Wet-.4))*(1-.45*Saturation);
         Dig+=.0075*softness*(1-.5*Cold)*Math.Min(1,Food/6)*(Weather==Sky.Heat?.4:1);
         a.Wait=1.3+Rand()*2;
         a.Load=4;

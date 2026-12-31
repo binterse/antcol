@@ -9,7 +9,7 @@ internal static class Preview {
     Directory.CreateDirectory("artifacts");
     var c=Colony.Create(131);c.Step(1);
     using(var scene=new Scene())using(var b=new Bitmap(1600,900))using(var g=Graphics.FromImage(b)){
-        using(var ui=new Overlay(c,scene,new WeatherService())){
+        using(var ui=new Overlay(c,scene,new WeatherService()){WallpaperReady=true}){
             foreach(var tool in new[]{"","env","log","food"}){
                 ui.SetTool(tool);ui.Render(g,b.Size);b.Save("artifacts/overlay-"+tool+".png",ImageFormat.Png);
                 if(tool=="")b.Save("artifacts/preview.jpg",ImageFormat.Jpeg);
@@ -19,7 +19,7 @@ internal static class Preview {
         }
         var night=Colony.Create(71);night.Time=16*3600;night.Rooms=12;
         night.Drop(650,false,1);night.Drop(970,false,2);night.Start(3);
-        using(var ui=new Overlay(night,scene,new WeatherService())){
+        using(var ui=new Overlay(night,scene,new WeatherService()){WallpaperReady=true}){
             ui.Render(g,b.Size);
             b.Save("artifacts/rescue.png",ImageFormat.Png);
             foreach(int kind in new[]{3,9,15,17,20,22,23}){
@@ -40,7 +40,7 @@ internal static class Preview {
         for(int i=0;i<300;i++)patrol.Step(.5);
         patrol.Start(25);
         for(int i=0;i<36;i++)patrol.Step(.5);
-        using(var ui=new Overlay(patrol,scene,new WeatherService())){
+        using(var ui=new Overlay(patrol,scene,new WeatherService()){WallpaperReady=true}){
             ui.Render(g,b.Size);
             b.Save("artifacts/defence.png",ImageFormat.Png);
             ui.SetTool("log");ui.Render(g,b.Size);
@@ -48,12 +48,17 @@ internal static class Preview {
         }
         for(int i=0;i<4;i++){
             c.Biome=i%3;
-            if(i==1){c.Rooms=15;c.SetSky(Sky.Rain);}
-            if(i==2){c.Rooms=24;c.SetSky(Sky.Sun);}
+            if(i==1){c.Rooms=15;c.SetSky(Sky.Rain);c.Step(20);c.Step(70);}
+            if(i==2){c.Rooms=24;c.SetSky(Sky.Sun);c.Step(90);}
             if(i==3){c.SetSky(Sky.Snow);c.Snow=1;}
             scene.Draw(g,c,b.Size);
             b.Save("artifacts/scene-"+i+".png",ImageFormat.Png);
         }
+        var flood=Colony.Create(907);flood.Rooms=Nest.Count;flood.Biome=1;
+        flood.SetSky(Sky.Storm);flood.Saturation=.86;
+        for(int i=0;i<240;i++)flood.Step(.5);
+        flood.Start(1);scene.Draw(g,flood,b.Size);
+        b.Save("artifacts/flood.png",ImageFormat.Png);
     }
  }
 }

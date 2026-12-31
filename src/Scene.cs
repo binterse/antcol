@@ -77,7 +77,8 @@ internal sealed partial class Scene : IDisposable {
         if(c.Rain){
             using(var rain=new Pen(Color.FromArgb(115,212,234,245),.85f)){
                 g.SetClip(new Rectangle(0,0,1600,Nest.Ground));
-                for(int i=0;i<(c.Weather==Sky.Storm?520:160);i++){
+                int drops=(int)(70+450*c.RainRate*c.RainRate);
+                for(int i=0;i<drops;i++){
                     float y=(float)((i*97+t*(325+69*(i%4)))%315);
                     float x=(float)((i*351.9+y*c.Wind*.019+t*5)%1600);
                     g.DrawLine(rain,x,y,x-(float)c.Wind*.19f,y-9-i%10);
@@ -111,16 +112,7 @@ internal sealed partial class Scene : IDisposable {
                 }
             }
         }
-        if(c.Water>0){
-            using(var b=new SolidBrush(Color.FromArgb(155,57,104,121)))
-            for(int i=0;i<c.Rooms;i++){
-                PointF p=Nest.Room(i);if(p.Y<Nest.Room(c.Rooms-1).Y-48||p.Y<480)continue;
-                int h=(int)(29*c.Water);
-                if(h<1)continue;
-                g.SetClip(new RectangleF(p.X-40,p.Y+14-h,80,h+3));
-                g.FillEllipse(b,p.X-33,p.Y-14,66,30);g.DrawLine(Pens.LightSteelBlue,p.X-24,p.Y+14-h,p.X+24,p.Y+14-h);g.ResetClip();
-            }
-        }
+        Runoff(g,c);
     }
     void Pile(Graphics g,PointF p,int amount,bool larvae){
         for(int i=0;i<amount;i++){
@@ -149,14 +141,14 @@ internal sealed partial class Scene : IDisposable {
     void Stock(Graphics g,Colony c){
         int qty=Math.Min(38,(int)(c.Food*.55));
         bool split=c.Protected(Zone.Store);
-        Pile(g,Nest.Room(0),split?qty/2:qty,false);
-        if(split)Pile(g,Nest.Room(2),qty/2,false);
-        for(int i=1;i<=6;i++)if(c.BroodStock[i]>0)Pile(g,Nest.Room(i),c.BroodStock[i],true);
-        PointF queen=Nest.Room(3);
+        Pile(g,c.Map.Room(0),split?qty/2:qty,false);
+        if(split)Pile(g,c.Map.Room(2),qty/2,false);
+        for(int i=1;i<=6;i++)if(c.BroodStock[i]>0)Pile(g,c.Map.Room(i),c.BroodStock[i],true);
+        PointF queen=c.Map.Room(3);
         Ant(g,queen.X-6,queen.Y+7,2,1.64f,Math.Sin(c.Time*1.25),0,true);
         foreach(var m in c.Meals){
             if(m.Source==3){
-                PointF p=m.Route>=0?Nest.Room(m.Route):new PointF(m.X,c.Surface(m.X)-3);
+                PointF p=m.Route>=0?c.Map.Room(m.Route):new PointF(m.X,c.Surface(m.X)-3);
                 float span=Math.Min(18,3+m.Units*.75f);
                 g.FillEllipse(shadow,p.X-span,p.Y-2,span*2,7);
                 for(int i=0;i<m.Units;i++){
@@ -178,7 +170,7 @@ internal sealed partial class Scene : IDisposable {
         }
         if(c.Protected(Zone.Roof)){
             int room=c.ProtectedRoom[0];
-            PointF p=Nest.Room(room);
+            PointF p=c.Map.Room(room);
             for(int i=0;i<13;i++)g.FillEllipse(dirt,p.X+12+(float)Math.Sin(i),p.Y-17+i*2.35f,6,7);
         }
         if(c.Protected(Zone.Trail)){

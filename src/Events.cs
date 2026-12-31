@@ -42,7 +42,7 @@ public partial class Colony {
         new Risk("Cracks in dry soil",Zone.Heat,"Sealing gaps with damp soil",c=>c.Wet<.24,.45),
         new Risk("Seed thieves",Zone.Store,"Guarding the pantry",c=>c.Food>28,.46,110,5),
         new Risk("Root breaking through the roof",Zone.Roof,"Digging along the root",c=>c.Biome!=2&&c.Rooms>9,.48),
-        new Risk("Groundwater seepage",Zone.Flood,"Banking up the lower chambers",c=>c.Wet>.84&&c.Rain&&!c.Stale&&c.Weather!=Sky.Storm,.59),
+        new Risk("Groundwater seepage",Zone.Flood,"Banking up the lower chambers",c=>c.Saturation>=.60&&c.Rain&&!c.Stale&&!c.SeepUsed&&c.Weather!=Sky.Storm,.59),
         new Risk("Frozen entrance",Zone.Entry,"Widening a crack in the ice",c=>c.Cold>.68,.33),
         new Risk("Rival colony",Zone.Trail,"Holding the foraging trail",c=>c.Workers.Count>40&&c.Cold<.6,.59,330,9),
         new Risk("Drifting sand",Zone.Entry,"Clearing sand",c=>c.Biome==2&&c.Wind>4,.28),
@@ -77,7 +77,6 @@ public partial class Colony {
     internal bool Protected(Zone z){return Protection[(int)z]>.1;}
     internal bool Issue(Zone z){return Emergency!=null&&Emergency.Risk.Area==z;}
     internal bool Blocked{get{return Issue(Zone.Entry)&&!Protected(Zone.Entry);}}
-    bool WaitingForHelp(Worker a){return (Blocked && a.Route<0)||Water>.35&&a.Route>=4;}
     internal double Danger(Risk r,int room){
         double shield=Protection[(int)r.Area];
         if(r.Area==Zone.Roof&&room!=ProtectedRoom[(int)r.Area])shield*=.15;
@@ -112,11 +111,12 @@ public partial class Colony {
         }
         if(kind==25)x=Nest.Door+(Roll(2)==0?-1:1)*(102+Roll(135));
         x=Math.Max(65,Math.Min(1535,x));
-        if(r.Area==Zone.Flood)room=Rooms-1;
+        if(r.Area==Zone.Flood)room=Map.Deepest(Rooms);
         if(r.Area==Zone.Heat)room=Brood;
         if(r.Area==Zone.Store)room=0;
         double severity=Danger(r,room),duration=(150+Rand()*450)*(.6+severity);
         if(kind==1)StormUsed=true;
+        if(kind==13)SeepUsed=true;
         if(r.Area==Zone.Flood)Water=severity*(r.Name=="Flash flood"?1-.023*Math.Min(WestBank,EastBank):1);
         if(r.Area==Zone.Store&&r.Strength==0)Food*=1-severity;
         Emergency=new Incident{Kind=kind,X=x,Room=room,Remaining=duration,Duration=duration};
@@ -125,7 +125,7 @@ public partial class Colony {
         else foreach(var a in Workers){
             PointF p=a.At(a.D);
             bool exposed=a.Route==room&&a.D>a.End-60;
-            if(r.Area==Zone.Flood)exposed=p.Y>=Nest.Room(room).Y-48&&p.Y>480;
+            if(r.Area==Zone.Flood)exposed=p.Y>=Map.Room(room).Y-48&&p.Y>480;
             if(r.Area==Zone.Trail)exposed=p.Y<300&&Math.Abs(p.X-x)<160;
             if(r.Area==Zone.Entry)exposed=p.Y<344&&Math.Abs(p.X-800)<62;
             if(!exposed)continue;
@@ -218,7 +218,7 @@ public partial class Colony {
             Risk risk=Risks[i];
             if(i==LastKind||!risk.Possible(this))continue;
             double weight=i==PreviousKind?.18:1;
-            if(risk.Area==Zone.Flood)weight*=Rain?5:2;
+            if(risk.Area==Zone.Flood)weight*=Rain?(i==13?5+24*Saturation:3+5*Saturation):2;
             if(risk.Area==Zone.Entry&&Wind>6)weight*=2;
             if(risk.Area==Zone.Trail)weight*=Dark?.6:1+Meals.Count*.45;
             if(risk.Area==Zone.Store)weight*=.6+Food/100;

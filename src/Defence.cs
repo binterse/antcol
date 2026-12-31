@@ -9,7 +9,7 @@ public partial class Incident {
     internal bool Fighting {get{return Health>0 && !DrivenOff;}}
     internal bool Movable {get{return Fighting||Kind==2||Kind==8||Kind==22||Kind==6||Kind==24;}}
     internal PointF Site(Colony c){
-        if(Room>=0)return Nest.Room(Room);
+        if(Room>=0)return c.Map.Room(Room);
         return new PointF(X,c.Surface(X)-2);
     }
 }
@@ -37,8 +37,8 @@ public partial class Colony {
             a.Goal=-1;
             a.TargetX=Nest.Door+(Roll(2)==0?1:-1)*(30+Roll(235));
         }else{
-            a.Goal=Rand()<.65?Roll(4):Roll(Rooms);
-            if(a.Goal==a.Route)a.Goal=(a.Goal+1)%Rooms;
+            a.Goal=Rand()<.65?Roll(4):Roll(OpenRooms);
+            if(a.Goal==a.Route)a.Goal=(a.Goal+1)%OpenRooms;
         }
         a.Wait+=1+Rand()*5;
     }
@@ -60,7 +60,7 @@ public partial class Colony {
             foreach(var w in Workers){
                 if(!w.Soldier||w.Stranded||w.Post!=0||w.Load!=0||w.Seek!=0)continue;
                 double d=w.D;
-                if(e.Room>=0)d-=2*Math.Min(w.D,Nest.Common(w.Route,e.Room));
+                if(e.Room>=0)d-=2*Math.Min(w.D,Map.Common(w.Route,e.Room));
                 else if(w.Route<0)d=Math.Abs(Position(w,w.D).X-e.X)-Nest.Exit.Length;
                 if(d<best){best=d;closest=w;}
             }
@@ -127,8 +127,8 @@ public partial class Colony {
         Food*=.13+connected*.65;NurseryHours*=connected;
         Log("A refuge near the queen held. Workers are trapped throughout the nest.");
     }
-    static double ToQueen(Worker a){
-        return a.D+Nest.Paths[3].Length-1-2*Math.Min(a.D,Nest.Common(a.Route,3));
+    double ToQueen(Worker a){
+        return a.D+Map.Paths[3].Length-1-2*Math.Min(a.D,Map.Common(a.Route,3));
     }
 }
 }

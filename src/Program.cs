@@ -9,14 +9,28 @@ using Microsoft.Win32;
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Antcol {
 internal static class Program {
+    // A launch from Start can transfer its foreground permission to the
+    // existing copy. Never grant that permission to another executable.
+    static void OpenExisting(EventWaitHandle show){
+        using(var self=Process.GetCurrentProcess()){
+            foreach(var other in Process.GetProcessesByName(self.ProcessName))using(other){
+                try{
+                    if(other.Id!=self.Id&&other.SessionId==self.SessionId&&
+                       String.Equals(other.MainModule.FileName,Application.ExecutablePath,StringComparison.OrdinalIgnoreCase))
+                        Shell.AllowSetForegroundWindow(other.Id);
+                }catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+            }
+        }
+        show.Set();
+    }
     [STAThread] static int Main(string[] args){
         bool quit=Array.IndexOf(args,"--exit")>=0;
-        bool open=Array.IndexOf(args,"--open")>=0;
+        bool open=Array.IndexOf(args,"--background")<0||Array.IndexOf(args,"--open")>=0;
         bool first;
         using(var mutex=new Mutex(true,@"Local\Antcol.Desktop.v1",out first))
         using(var show=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\Antcol.Open.v1"))
         using(var exit=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\Antcol.Exit.v1")){
-            if(!first){if(quit)exit.Set();else show.Set();return 0;}
+            if(!first){if(quit)exit.Set();else if(open)OpenExisting(show);return 0;}
             if(quit)return 0;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -42,14 +56,14 @@ internal sealed class DesktopApp : ApplicationContext {
     readonly EventWaitHandle show,exit;
     readonly NotifyIcon tray=new NotifyIcon();
     readonly ContextMenuStrip menu=new ContextMenuStrip();
-    readonly ToolStripMenuItem pause;
+    readonly ToolStripMenuItem pause,wallpaper;
     internal readonly Colony World;
     internal readonly Scene View=new Scene();
     internal readonly DesktopSurface Wall=new DesktopSurface();
     internal readonly WeatherService Weather=new WeatherService();
     internal Overlay Game;
     double then,check,nextSave,retry,coveredSince,frameAt,checkShell,lastActive;
-    bool covered,closing,released;
+    bool covered,closing,released,awaitingFocus;
     IntPtr focus;
     internal DesktopApp(Storage store,EventWaitHandle open,EventWaitHandle stop){
         storage=store;show=open;exit=stop;
@@ -58,13 +72,18 @@ internal sealed class DesktopApp : ApplicationContext {
         EnsureHost();
         menu.ShowImageMargin=false;
         menu.Items.Add("Open Antcol",null,(s,e)=>Play(""));
+        wallpaper=new ToolStripMenuItem("",null,(s,e)=>ToggleWallpaper());
+        menu.Items.Add(wallpaper);
         menu.Items.Add("Habitat & weather",null,(s,e)=>Play("env"));
         menu.Items.Add("Colony journal",null,(s,e)=>Play("log"));
         pause=new ToolStripMenuItem("Pause",null,(s,e)=>{World.Paused=!World.Paused;Save();});
         menu.Items.Add(pause);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit Antcol",null,(s,e)=>Stop());
-        menu.Opening+=(s,e)=>{pause.Text=World.Paused?"Resume":"Pause";};
+        menu.Opening+=(s,e)=>{
+            pause.Text=World.Paused?"Resume":"Pause";
+            wallpaper.Text=World.WallpaperDisabled?"Use as desktop wallpaper":"Turn off desktop wallpaper";
+        };
         tray.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         tray.ContextMenuStrip=menu;
         tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Play("");};
@@ -74,10 +93,23 @@ internal sealed class DesktopApp : ApplicationContext {
         timer.Interval=50;timer.Tick+=Tick;timer.Start();
     }
     void Ending(object sender,SessionEndingEventArgs e){Save();}
+    internal void ToggleWallpaper(){
+        World.WallpaperDisabled=!World.WallpaperDisabled;
+        if(World.WallpaperDisabled)Wall.Dispose();
+        else EnsureHost();
+        Save();check=frameAt=0;
+        UpdateDisplayStatus();
+    }
+    void UpdateDisplayStatus(){
+        if(Game==null)return;
+        Game.WallpaperReady=Wall.Attached;
+        Game.Warning=storage.Status;
+    }
     void EnsureHost(){
-        if(Wall.Attached)return;
+        if(World.WallpaperDisabled||Wall.Attached)return;
         try{Wall.Attach();}catch(System.ComponentModel.Win32Exception){Wall.Dispose();}
-        retry=Shell.AwakeSeconds+5;
+        UpdateDisplayStatus();
+        retry=Wall.Attached?0:Shell.AwakeSeconds+5;
     }
     void TrackFocus(){
         IntPtr active=Shell.GetForegroundWindow();
@@ -89,12 +121,18 @@ internal sealed class DesktopApp : ApplicationContext {
         if(!Playing)TrackFocus();
         if(Game==null){
             Game=new Overlay(World,View,Weather);
+            Game.ToggleWallpaper=ToggleWallpaper;
             Game.Changed=()=>{nextSave=Shell.AwakeSeconds+1;};
             Game.Hidden=()=>{Save();check=0;Wall.Refresh();};
         }
-        Game.Warning=!Wall.Attached?"Wallpaper unavailable  ·  Retrying automatically":storage.Status;
+        UpdateDisplayStatus();
         if(!Game.Visible)Game.Open(tool,focus);
-        else {Game.SetTool(tool);Game.Activate();}
+        else {
+            Game.SetTool(tool);
+            if(Game.WindowState==FormWindowState.Minimized)Game.WindowState=FormWindowState.Normal;
+            Game.Activate();Shell.SetForegroundWindow(Game.Handle);
+        }
+        awaitingFocus=Shell.GetForegroundWindow()!=Game.Handle;
         lastActive=Shell.AwakeSeconds;timer.Interval=40;released=false;
     }
     internal bool Playing {get{return Game!=null&&Game.Visible;}}
@@ -105,9 +143,13 @@ internal sealed class DesktopApp : ApplicationContext {
         if(show.WaitOne(0))Play("");
         double now=Shell.AwakeSeconds;
         double dt=now-then;then=now;
+        bool foreground=Playing&&Shell.GetForegroundWindow()==Game.Handle;
         if(Playing){
-            if(Game.ContainsFocus||Game.RequestPending||menu.Visible)lastActive=now;
-            else if(now-lastActive>2.0)Game.LeaveView();
+            // A form can still own its thread's focus behind another app.
+            // Give an explicit launch a chance to be selected on the taskbar.
+            if(foreground)awaitingFocus=false;
+            if(foreground||Game.RequestPending||menu.Visible)lastActive=now;
+            else if(now-lastActive>(awaitingFocus?12:2))Game.LeaveView();
         }
         if(!Playing&&Game!=null){
             Game.Dispose();Game=null;BufferedGraphicsManager.Current.Invalidate();
@@ -115,11 +157,12 @@ internal sealed class DesktopApp : ApplicationContext {
         if(dt>0&&dt<15)World.Step(dt);
         if(now>=nextSave)Save();
         if(now>=checkShell){
-            if(!Wall.Attached&&now>=retry)EnsureHost();
+            if(!World.WallpaperDisabled&&!Wall.Attached&&now>=retry)EnsureHost();
             checkShell=now+3;
         }
         if(now>=check){
             Weather.Tick(World);
+            UpdateDisplayStatus();
             if(!Playing){
                 TrackFocus();
                 bool hidden=!Wall.Attached||Shell.IsCovered(Screen.PrimaryScreen.WorkingArea);
@@ -127,7 +170,8 @@ internal sealed class DesktopApp : ApplicationContext {
                 if(!hidden&&covered)frameAt=0;
                 covered=hidden;
             }
-            tray.Text=!Wall.Attached?"Antcol · Desktop unavailable, retrying":
+            tray.Text=World.WallpaperDisabled?"Antcol · Wallpaper off · Click to open":
+               !Wall.Attached?"Antcol · Desktop unavailable, retrying":
                storage.Status!=""?"Antcol · Save failed":
                World.PendingRisk!=0?"Antcol · "+Colony.Risks[World.PendingRisk-1].Name+" soon":
                World.Emergency!=null?"Antcol · "+World.Emergency.Risk.Name:
@@ -135,7 +179,7 @@ internal sealed class DesktopApp : ApplicationContext {
             check=now+1;
         }
         if(Playing){
-            timer.Interval=Game.ContainsFocus&&!World.Paused?40:140;
+            timer.Interval=foreground&&!World.Paused?40:180;
             Game.Invalidate();
         }else if(covered){
             timer.Interval=250;

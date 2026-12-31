@@ -31,12 +31,16 @@ internal sealed partial class Overlay : Form {
     IntPtr previous;
     internal Action Changed;
     internal Action Hidden;
+    internal Action ToggleWallpaper;
+    internal bool WallpaperReady;
     internal string Warning="";
     internal bool RequestPending {get{return searching;}}
     internal Overlay(Colony c,Scene view,WeatherService service){
         world=c;scene=view;weather=service;locationMode=c.Local;
         Text="Antcol";FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
-        ShowInTaskbar=false;KeyPreview=true;BackColor=Ink;DoubleBuffered=true;
+        // Only the interactive view has a taskbar button. It remains reachable
+        // when Windows declines an activation request from the tray process.
+        ShowInTaskbar=true;KeyPreview=true;BackColor=Ink;DoubleBuffered=true;
         AutoScaleMode=AutoScaleMode.None;
         query.BorderStyle=BorderStyle.None;query.BackColor=Tile;query.ForeColor=Light;
         query.Visible=false;query.MaxLength=80;
@@ -170,6 +174,14 @@ internal sealed partial class Overlay : Form {
         Hit("close",1507,28,61,62);
         Box(g,1507,28,61,62,25,hover=="close"?Tile:Glass,true);
         Label(g,"\uE711",symbol,Light,1507,28,61,62,true);
+        bool enabled=!c.WallpaperDisabled;
+        Box(g,32,797,272,73,25,hover=="wallpaper"?Tile:Glass,true);
+        Hit("wallpaper",32,797,272,73);
+        Label(g,"Desktop wallpaper",demi,Light,52,805,177,28);
+        string status=!enabled?"Off  ·  Click to enable":WallpaperReady?"On  ·  Esc, then Win + D":"Connecting  ·  Retrying";
+        Label(g,status,small,enabled&&!WallpaperReady?Amber:Dim,52,831,180,25);
+        Box(g,235,820,49,26,13,enabled?Green:Dim);
+        using(var knob=new SolidBrush(Ink))g.FillEllipse(knob,enabled?261:238,823,20,20);
         Box(g,592,797,416,73,28,Glass,true);
         string[] names={"Feed","Habitat","Journal"},ids={"food","env","log"};
         for(int i=0;i<ids.Length;i++){
@@ -191,7 +203,7 @@ internal sealed partial class Overlay : Form {
         string note=tool=="food"?"Click above ground to drop a crumb":
             c.Paused?"Paused  ·  Resume in Habitat":Warning;
         if(until>Shell.AwakeSeconds)note=message;
-        if(c.Emergency!=null&&c.Emergency.Room>=0&&Nest.Room(c.Emergency.Room).Y>710)note="";
+        if(c.Emergency!=null&&c.Emergency.Room>=0&&c.Map.Room(c.Emergency.Room).Y>710)note="";
         if(!String.IsNullOrEmpty(note)){
             int width=(int)Math.Min(680,g.MeasureString(note,regular).Width+50);
             Box(g,800-width/2,737,width,42,19,Glass,true);
@@ -226,9 +238,9 @@ internal sealed partial class Overlay : Form {
         if(locationMode)Places(g);
         else{
             for(int i=0;i<7;i++)Button(g,"sky"+i,Colony.Weathers[i],1166+96*(i%4),411+i/4*48,85,39,!c.Local&&(int)c.Weather==i);
-            Label(g,"Simulated weather works offline.",regular,Light,1167,524,362,26);
-            Small(g,"Weather affects plants, soil moisture and the",1167,558,366);
-            Small(g,"pace of work. Snow and water recede gradually.",1167,578,366);
+            Label(g,"Surface pace  "+(int)Math.Round(c.SurfacePace*100)+"%     ·     Saturation  "+(int)(c.Saturation*100)+"%",regular,Light,1167,524,368,26);
+            Small(g,c.Rain?"Watch water follow the slope of the passages.":"The tunnels shelter workers from wind and cold.",1167,558,366);
+            Small(g,c.Saturation>=.6?"Saturated soil raises the risk of flooding.":"Soil retains water between showers.",1167,578,366);
             if(c.Local)Small(g,"Choose a preset to disconnect local weather.",1167,618,366);
         }
         using(var bar=new Pen(Border))g.DrawLine(bar,1166,666,1539,666);
@@ -273,10 +285,11 @@ internal sealed partial class Overlay : Form {
               "Digging a new chamber  ·  "+(int)(c.Dig*100)+" %",1166,215,377);
         Small(g,c.BroodStock[c.Brood]+" in nursery   ·   Brood "+(int)(c.Incubation*100)+"%   ·   "+c.PreyTaken+" prey taken",1166,235,377);
         Small(g,"Extra food  "+(int)Math.Ceiling(c.NurseryHours)+" h   ·   Soil moisture  "+(int)(100*c.Wet)+"%",1166,253,377);
-        using(var line=new Pen(Border))g.DrawLine(line,1166,275,1539,275);
+        Small(g,"Surface pace  "+(int)Math.Round(c.SurfacePace*100)+"%   ·   Saturation  "+(int)(c.Saturation*100)+"%",1166,273,377);
+        using(var line=new Pen(Border))g.DrawLine(line,1166,302,1539,302);
         for(int i=0;i<5&&i+journal<c.History.Count;i++){
             string[] item=c.History[i+journal].Split('|');
-            int y=294+i*81;Small(g,item[0],1166,y,365);
+            int y=312+i*79;Small(g,item[0],1166,y,365);
             using(var b=new SolidBrush(Light))g.DrawString(item[1],regular,b,new RectangleF(1163,y+22,376,48));
         }
         if(journal>0)Button(g,"newer","Newer",1166,718,121,38);
@@ -312,6 +325,11 @@ internal sealed partial class Overlay : Form {
                 if(id=="envTop")id="env";
                 tool=tool==id?"":id;journal=0;consent=false;options=new Place[0];locationMode=c.Local;break;
             case "dismiss":tool="";break;
+            case "wallpaper":
+                if(ToggleWallpaper!=null)ToggleWallpaper();
+                Info(c.WallpaperDisabled?"Wallpaper off. The colony keeps running.":
+                    WallpaperReady?"Press Esc, then Win + D to see your wallpaper.":"Waiting for the Windows desktop. Retrying automatically.");
+                break;
             case "eco":c.Eco=!c.Eco;break;
             case "pause":c.Paused=!c.Paused;break;
             case "hour":

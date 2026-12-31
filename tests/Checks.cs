@@ -98,6 +98,7 @@ internal static partial class Checks {
             if(i==7)c.Snow=.45;
             if(i==10)c.Wet=.05;
             if(i==13||i==21)c.Weather=Sky.Rain;
+            if(i==13)c.Saturation=.9;
             if(i==14)c.Cold=.98;
             if(i==15||i==25)c.Workers.AddRange(Colony.Create(88).Workers);
             if(i==24)while(c.Workers.Count<100)c.Workers.AddRange(Colony.Create(88).Workers);
@@ -251,12 +252,16 @@ internal static partial class Checks {
     }
     static void Desktop(){
         var focus=Shell.GetForegroundWindow();
+        var storage=new Storage("artifacts/desktop-"+Guid.NewGuid().ToString("N"));
         using(var open=new EventWaitHandle(false,EventResetMode.AutoReset))
         using(var exit=new EventWaitHandle(false,EventResetMode.AutoReset))
-        using(var app=new DesktopApp(new Storage("artifacts/desktop-"+Guid.NewGuid().ToString("N")),open,exit)){
+        using(var app=new DesktopApp(storage,open,exit)){
             Pump(1250);
             Console.WriteLine("Attach {0}, paints {1}, focus {2} -> {3}, {4}",app.Wall.Attached,app.Wall.Paints,Shell.Class(focus),Shell.Class(Shell.GetForegroundWindow()),app.Wall.Status);
             Check(app.Wall.Attached&&app.Wall.Paints>0&&focus!=app.Wall.Handle&&Shell.GetForegroundWindow()!=app.Wall.Handle,"Attached behind icons without taking focus");
+            Check(!app.Wall.Raised||Shell.GetWindow(app.Wall.Handle,3)==app.Wall.Icons&&
+                Shell.FindWindowEx(app.Wall.Host,app.Wall.Handle,"WorkerW",null)==app.Wall.Backdrop&&
+                Shell.IsWindowVisible(app.Wall.Backdrop),"Wallpaper is between Explorer icons and the separate backdrop");
             int count=app.Wall.Paints;Memory("Wallpaper");
             for(int k=0;k<8;k++){app.Wall.Refresh();Pump(65);}
             Check(app.Wall.Paints>count&&app.Wall.Attached,"Native desktop repaint");
@@ -264,6 +269,13 @@ internal static partial class Checks {
             app.Play("");
             Pump(350);
             Check(app.Playing&&app.Game.Bounds==Screen.PrimaryScreen.Bounds,"Full-screen interactive colony");
+            var old=app.Wall.Handle;
+            Mouse(app.Game,"Down",new PointF(254,831));
+            Check(app.World.WallpaperDisabled&&!app.Wall.Attached&&!Shell.IsWindow(old)&&storage.Load().WallpaperDisabled,
+                "Wallpaper switch removes only our surface and saves the choice");
+            Mouse(app.Game,"Down",new PointF(254,831));Pump(150);
+            Check(app.Game.WallpaperReady&&app.Wall.Attached&&!storage.Load().WallpaperDisabled,
+                "Wallpaper can be re-enabled while playing");
             app.Game.Choose("food",0,0);app.Game.Choose("",816,205);
             var sw=Stopwatch.StartNew();
             while(!app.World.Workers.Exists(a=>a.Load==1)&&sw.ElapsedMilliseconds<2500)app.World.Step(.1);
@@ -278,6 +290,17 @@ internal static partial class Checks {
             Check(app.World.Delivered==5,"Transport completed in background");
             app.Wall.Dispose();Pump(5500);
             Check(app.Wall.Attached,"Wallpaper reconnects after surface destruction");
+            app.ToggleWallpaper();
+            app.Stop();
+        }
+        using(var open=new EventWaitHandle(false,EventResetMode.AutoReset))
+        using(var exit=new EventWaitHandle(false,EventResetMode.AutoReset))
+        using(var app=new DesktopApp(storage,open,exit)){
+            double before=app.World.Time;Pump(3800);
+            Check(app.World.WallpaperDisabled&&app.Wall.Handle==IntPtr.Zero&&app.World.Time>before,
+                "Disabled wallpaper remains off after restart while the colony keeps running");
+            app.ToggleWallpaper();Pump(200);
+            Check(app.Wall.Attached&&app.Wall.Paints>0,"Tray action restores a working wallpaper");
             app.Stop();
         }
     }
@@ -288,6 +311,7 @@ internal static partial class Checks {
             if(Array.IndexOf(args,"patrol")>=0||Array.IndexOf(args,"test=True")>=0)ColonyLife();
             foreach(var arg in args)if(arg.StartsWith("week="))ButtonWeek(arg.Substring(5));
             if(Array.IndexOf(args,"preview=True")>=0)Preview.Export();
+            if(Array.IndexOf(args,"test=True")>=0||Array.IndexOf(args,"ground")>=0){LayoutChecks();GroundChecks();}
             if(Array.IndexOf(args,"test=True")>=0){Excavation();FoodAndSave();Accidents();SkippedEvents();Weeks();Years();}
             if(Array.IndexOf(args,"desktop=True")>=0)Desktop();
             Console.WriteLine("{0} checks passed",checks);return 0;
