@@ -8,7 +8,7 @@ public enum Sky { Sun, Cloud, Rain, Storm, Wind, Heat, Snow }
 public class Crumb {
     public int Id, X, Units;
     public bool Gift;
-    public double Age;
+    public double Age,Trail;
 }
 public class Worker {
     public int Id, Route, Goal, Seek, Load;
@@ -86,7 +86,7 @@ public partial class Colony {
     internal int Brood {get{return Water>.08||Issue(Zone.Flood)?1:(Cold>.5||Issue(Zone.Heat)||Protected(Zone.Heat)?Math.Min(6,Rooms-1):2);}}
     internal int Capacity {get{return Math.Min(Limit,12+Rooms*4);}}
     internal int Tip {get{return Math.Min(Rooms,Nest.Count-1);}}
-    internal double Cut {get{return Nest.Fork[Tip]+(Nest.Paths[Tip].Length-1-Nest.Fork[Tip])*Dig;}}
+    internal double Cut {get{return Nest.Fork[Tip]+(Nest.Paths[Tip].Length-1-Nest.Fork[Tip])*Unit(Dig/.82);}}
     internal bool Drop(int x,bool gift){
         if(Meals.Count>=12)return false;
         Crumb m=new Crumb{Id=++Serial,X=Math.Max(20,Math.Min(x,1580)),Units=gift?5:3,Gift=gift};
@@ -130,19 +130,18 @@ public partial class Colony {
             }
             return;
         }
-        if((a.Id%3==0||Workers.Count<5||Food<10||Rand()<.1) && !Blocked){
+        if(!Blocked && Meals.Count>0){
+            bool scout=a.Id%3==0||Workers.Count<5||Food<10||Rand()<.1;
             Crumb found=null;
             foreach(var m in Meals){
+                if(!scout && (m.Trail<=0 || Rand()>m.Trail))continue;
                 int claims=0;foreach(var w in Workers)if(w.Seek==m.Id)claims++;
                 if(claims>=m.Units)continue;
-                if(found==null||m.Gift&&!found.Gift)found=m;
+                if(found==null||m.Gift&&!found.Gift||m.Gift==found.Gift&&m.Trail>found.Trail)found=m;
             }
             if(found!=null){Dispatch(a,found);return;}
         }
-        if(a.Route==Rooms && Rooms<Nest.Count){
-            a.Goal=-1;a.Load=2;a.TargetX=778+Roll(44);return;
-        }
-        if(a.Id%6==1 && Rooms<Nest.Count && Emergency==null && Building<0 && Dig>0){a.Goal=Rooms;return;}
+        if(CanDig && (a.Id%6==1 || Rand()<.035)){a.Goal=Rooms;return;}
         if(a.Id%7==0 && a.Route>=0 && Cold<.55&&!Blocked){
             a.Goal=-1;a.TargetX=155+Roll(1290);
             if(Protected(Zone.Trail))a.TargetX=480+Roll(258);
@@ -155,13 +154,16 @@ public partial class Colony {
     }
     void Arrive(Worker a){
         a.Wait=.5+Rand()*3;
+        if(a.Route==Rooms && a.Load==0 && a.Seek==0 && CanDig){Excavate(a);return;}
         if(a.Load!=0){
+            if(a.Load==4 && a.Route<0)Deposit(a);
             if(a.Load==1){Food=Math.Min(120,Food+1);Delivered++;}
             a.Load=0;
         }else if(a.Seek>0&&a.Route<0){
             for(int j=0;j<Meals.Count;j++){
                 var m=Meals[j];
                 if(m.Id!=a.Seek)continue;
+                m.Trail=Unit(m.Trail+.65);
                 a.Load=1;if(--m.Units==0)Meals.RemoveAt(j);break;
             }
             a.Seek=0;
@@ -196,6 +198,7 @@ public partial class Colony {
     internal void Step(double dt){
         if(dt<=0||Paused)return;
         Time+=dt;
+        WeatherBanks(dt);
         if(Weather!=Sky.Storm)DryPeriod+=dt;
         Cold+=((Temperature<=1?1:Temperature>=9?0:(9-Temperature)/8.0)-Cold)*(1-Math.Exp(-dt/240));
         Snow+=((Weather==Sky.Snow||Temperature<0?1:0)-Snow)*(1-Math.Exp(-dt/(Temperature>2?100:38)));
@@ -209,6 +212,7 @@ public partial class Colony {
         }
         for(int i=Meals.Count-1;i>=0;i--){
             Meals[i].Age+=dt;
+            Meals[i].Trail=Math.Max(0,Meals[i].Trail-dt/(Rain?35:210));
             if(Meals[i].Age>7200)Meals.RemoveAt(i);
         }
         int count=Workers.Count;
@@ -237,10 +241,7 @@ public partial class Colony {
             Incubation+=effort/7950*Math.Min(1,4.0*(1-(double)count/Capacity));
             if(Incubation>=1){Hatch();Food-=.4;Incubation=0;}
         }
-        if(Rooms<Nest.Count){
-            Dig+=effort/6600*Math.Min(1,count/21.0);
-            if(Dig>=1){Dig=0;Rooms++;Log("Digging complete. The nest now has "+Rooms+" chambers.");}
-        }else{
+        if(Rooms==Nest.Count){
             Recycle+=effort;
             if(Recycle>=172800){
                 // Only reclaim an unoccupied terminal branch.
