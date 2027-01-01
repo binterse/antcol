@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Net.Http;
 using System.Runtime.Serialization.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.Devices.Geolocation;
 
@@ -32,57 +33,85 @@ internal class WeatherService {
     static readonly Lazy<HttpClient> Http=new Lazy<HttpClient>(()=>new HttpClient{Timeout=TimeSpan.FromSeconds(12)});
     internal bool Busy;
     internal string Notice="";
-    int generation;
+    readonly HttpClient client;
+    internal readonly Func<CancellationToken,Task<Place>> Locate;
+    CancellationTokenSource updates;
+    Colony active;
     double next;
-    static async Task<T> Read<T>(string url){
-        using(var data=new MemoryStream(await Http.Value.GetByteArrayAsync(url)))
-            return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(data);
+    internal WeatherService():this(null,WindowsLocation){}
+    internal WeatherService(HttpClient http,Func<CancellationToken,Task<Place>> locate){
+        client=http;Locate=locate;
     }
-    internal static async Task<Place[]> Search(string q){
-        var r=await Read<Results>("https://geocoding-api.open-meteo.com/v1/search?count=3&language=en&format=json&name="+Uri.EscapeDataString(q.Trim()));
+    async Task<T> Read<T>(string url,CancellationToken cancel){
+        cancel.ThrowIfCancellationRequested();
+        using(var response=await (client??Http.Value).GetAsync(url,cancel)){
+            response.EnsureSuccessStatusCode();
+            cancel.ThrowIfCancellationRequested();
+            using(var data=await response.Content.ReadAsStreamAsync())
+                return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(data);
+        }
+    }
+    internal async Task<Place[]> Search(string q,CancellationToken cancel){
+        var r=await Read<Results>("https://geocoding-api.open-meteo.com/v1/search?count=3&language=en&format=json&name="+Uri.EscapeDataString(q.Trim()),cancel);
         return r.results??new Place[0];
     }
-    static async Task<T> Wait<T>(Windows.Foundation.IAsyncOperation<T> operation){
-        while(operation.Status==Windows.Foundation.AsyncStatus.Started)await Task.Delay(150);
-        try{return operation.GetResults();}finally{operation.Close();}
+    static async Task<T> Wait<T>(Windows.Foundation.IAsyncOperation<T> operation,CancellationToken cancel){
+        // WinRT cancellation is cooperative. Close only after the operation finishes.
+        using(cancel.Register(()=>{
+            try{operation.Cancel();}
+            catch(System.Runtime.InteropServices.COMException){} // Still discard the result on cancellation.
+        })){
+            while(operation.Status==Windows.Foundation.AsyncStatus.Started)await Task.Delay(150);
+            try{cancel.ThrowIfCancellationRequested();return operation.GetResults();}
+            finally{operation.Close();}
+        }
     }
-    internal static async Task<Place> Locate(){
-        var status=await Wait(Geolocator.RequestAccessAsync());
+    static async Task<Place> WindowsLocation(CancellationToken cancel){
+        var status=await Wait(Geolocator.RequestAccessAsync(),cancel);
         if(status!=GeolocationAccessStatus.Allowed)throw new UnauthorizedAccessException();
+        cancel.ThrowIfCancellationRequested();
         var loc=new Geolocator{DesiredAccuracy=PositionAccuracy.Default};
-        var pos=await Wait(loc.GetGeopositionAsync(TimeSpan.FromMinutes(5),TimeSpan.FromSeconds(15)));
+        var pos=await Wait(loc.GetGeopositionAsync(TimeSpan.FromMinutes(5),TimeSpan.FromSeconds(15)),cancel);
         var point=pos.Coordinate.Point.Position;
         return new Place{name="My location",latitude=point.Latitude,longitude=point.Longitude};
     }
-    internal static async Task<Reading> Current(double lat,double lon){
+    internal async Task<Reading> Current(double lat,double lon,CancellationToken cancel){
         string url="https://api.open-meteo.com/v1/forecast?latitude="+lat.ToString("F2",Inv)+"&longitude="+lon.ToString("F2",Inv)+
           "&current=temperature_2m,weather_code,wind_speed_10m,is_day,precipitation&wind_speed_unit=ms";
-        var data=await Read<Forecast>(url);
+        var data=await Read<Forecast>(url,cancel);
         if(data.current==null)throw new InvalidDataException();
         return data.current;
     }
+    void Disconnect(){
+        active=null;Busy=false;Notice="";
+        if(updates==null)return;
+        var old=updates;updates=null;
+        old.Cancel();old.Dispose();
+    }
     internal void Use(Colony c,Place p){
-        generation++;c.Lat=Math.Round(p.latitude,2);c.Lon=Math.Round(p.longitude,2);
-        c.Local=true;c.Place=p.name;c.Stale=true;c.Updated=0;Busy=false;next=0;
+        Disconnect();
+        updates=new CancellationTokenSource();active=c;
+        c.Lat=Math.Round(p.latitude,2);c.Lon=Math.Round(p.longitude,2);
+        c.Local=true;c.Place=p.name;c.Stale=true;c.Updated=0;next=0;
         Tick(c);
     }
-    internal void Offline(Colony c,Sky sky){generation++;Busy=false;Notice="";c.SetSky(sky);}
+    internal void Offline(Colony c,Sky sky){Disconnect();c.SetSky(sky);}
     internal async void Tick(Colony c){
-        if(!c.Local||Busy)return;
+        if(active!=c||updates==null||!c.Local||Busy)return;
         long age=DateTime.UtcNow.Ticks-c.Updated;
         if(age>TimeSpan.FromMinutes(30).Ticks||age<0)c.Stale=true;
         if(Shell.AwakeSeconds<next&&!c.Stale)return;
         if(Shell.AwakeSeconds<next&&Notice!="")return;
-        int token=generation;Busy=true;
+        var cancel=updates.Token;Busy=true;
         try{
-            var data=await Current(c.Lat,c.Lon);
-            if(generation!=token||!c.Local)return;
+            var data=await Current(c.Lat,c.Lon,cancel);
+            if(cancel.IsCancellationRequested||!c.Local)return;
             c.SetWeather(data.SkyType(),(int)Math.Round(data.temperature_2m),data.wind_speed_10m,data.precipitation);
             c.Night=data.is_day==0;c.Updated=DateTime.UtcNow.Ticks;c.Stale=false;
             next=Shell.AwakeSeconds+900;Notice="";
         }catch(Exception){
-            if(generation==token){c.Stale=true;Notice="Offline. Retrying in five minutes.";next=Shell.AwakeSeconds+300;}
-        }finally{if(generation==token)Busy=false;}
+            if(!cancel.IsCancellationRequested){c.Stale=true;Notice="Offline. Retrying in five minutes.";next=Shell.AwakeSeconds+300;}
+        }finally{if(!cancel.IsCancellationRequested)Busy=false;}
     }
 }
 }

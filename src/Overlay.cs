@@ -3,12 +3,13 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Windows.Forms;
+using System.Threading;
 using System.Collections.Generic;
 
 namespace Antcol {
 internal sealed partial class Overlay : Form {
     readonly Scene scene;
-    readonly Colony world;
+    Colony world;
     readonly WeatherService weather;
     readonly TextBox query=new TextBox();
     readonly Dictionary<string,RectangleF> hits=new Dictionary<string,RectangleF>();
@@ -23,18 +24,22 @@ internal sealed partial class Overlay : Form {
     static readonly Color Tile=Color.FromArgb(53,66,59),Border=Color.FromArgb(62,239,253,215);
     static readonly Color Glass=Color.FromArgb(235,20,30,26),Panel=Color.FromArgb(249,24,35,30);
     string tool="",hover="",message="",lookup="";
-    int journal,request;
+    int journal;
+    CancellationTokenSource lookupRequest;
     double until;
-    bool locationMode,consent,searching;
+    bool locationMode,consent;
     Place[] options=new Place[0];
     PointF mouse;
     IntPtr previous;
     internal Action Changed;
     internal Action Hidden;
     internal Action ToggleWallpaper;
+    internal Action ExitAntcol;
+    internal Func<Colony> ResetColony;
+    internal bool ResetPending {get;private set;}
     internal bool WallpaperReady;
     internal string Warning="";
-    internal bool RequestPending {get{return searching;}}
+    internal bool RequestPending {get{return lookupRequest!=null;}}
     internal Overlay(Colony c,Scene view,WeatherService service){
         world=c;scene=view;weather=service;locationMode=c.Local;
         Text="Antcol";FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
@@ -49,6 +54,7 @@ internal sealed partial class Overlay : Form {
     }
     protected override void Dispose(bool disposing){
         if(disposing){
+            CancelLookup();
             if(thumbs!=null)thumbs.Dispose();
             regular.Dispose();small.Dispose();demi.Dispose();title.Dispose();symbol.Dispose();
             if(query.Font!=Control.DefaultFont)query.Font.Dispose();
@@ -57,7 +63,7 @@ internal sealed partial class Overlay : Form {
     }
     internal void Open(string chosen,IntPtr last){
         previous=last;Bounds=Screen.PrimaryScreen.Bounds;
-        tool=chosen;locationMode=world.Local;journal=0;
+        ResetPending=false;tool=chosen;locationMode=world.Local;journal=0;
         Show();Bounds=Screen.PrimaryScreen.Bounds;
         Activate();Shell.SetForegroundWindow(Handle);
         InputState();Invalidate();
@@ -67,15 +73,20 @@ internal sealed partial class Overlay : Form {
         base.OnFormClosing(e);
     }
     internal void LeaveView(){
+        ResetPending=false;
         CancelGesture();
-        request++;searching=false;consent=false;lookup="";options=new Place[0];
+        ResetPlaces();
         // Transfer focus while this process still owns it, before hiding the form.
         if(Shell.GetForegroundWindow()==Handle&&previous!=IntPtr.Zero&&Shell.IsWindowVisible(previous)&&!Shell.IsIconic(previous))Shell.SetForegroundWindow(previous);
         Hide();query.Visible=false;tool="";hover="";
         if(Hidden!=null)Hidden();
     }
     protected override void OnKeyDown(KeyEventArgs e){
-        if(e.KeyCode==Keys.Escape){e.Handled=true;e.SuppressKeyPress=true;LeaveView();return;}
+        if(e.KeyCode==Keys.Escape){
+            e.Handled=true;e.SuppressKeyPress=true;
+            if(ResetPending)Choose("cancelReset",0,0);else LeaveView();
+            return;
+        }
         base.OnKeyDown(e);
     }
     internal void InputState(){
@@ -182,6 +193,16 @@ internal sealed partial class Overlay : Form {
         Label(g,status,small,enabled&&!WallpaperReady?Amber:Dim,52,831,180,25);
         Box(g,235,820,49,26,13,enabled?Green:Dim);
         using(var knob=new SolidBrush(Ink))g.FillEllipse(knob,enabled?261:238,823,20,20);
+        Hit("reset",1126,797,212,73);
+        Box(g,1126,797,212,73,25,hover=="reset"?Tile:Glass,true);
+        Label(g,"\uE72C",symbol,Green,1137,797,43,73,true);
+        Label(g,"Reset colony",demi,Light,1184,805,144,28);
+        Label(g,"Start over",small,Dim,1184,831,144,25);
+        Hit("exit",1352,797,216,73);
+        Box(g,1352,797,216,73,25,hover=="exit"?Tile:Glass,true);
+        Label(g,"\uE7E8",symbol,Green,1364,797,43,73,true);
+        Label(g,"Exit Antcol",demi,Light,1411,805,140,28);
+        Label(g,"Save and stop",small,Dim,1411,831,140,25);
         Box(g,592,797,416,73,28,Glass,true);
         string[] names={"Feed","Habitat","Journal"},ids={"food","env","log"};
         for(int i=0;i<ids.Length;i++){
@@ -217,7 +238,25 @@ internal sealed partial class Overlay : Form {
             if(tool=="env")EnvironmentPanel(g);
             else Journal(g);
         }
+        if(ResetPending)DrawReset(g);
         g.ResetTransform();
+    }
+    void DrawReset(Graphics g){
+        // Only the two buttons in this panel can receive clicks.
+        hits.Clear();
+        using(var shade=new SolidBrush(Color.FromArgb(153,8,15,12)))g.FillRectangle(shade,0,0,1600,900);
+        Box(g,514,309,572,282,27,Panel,true);
+        Label(g,"\uE72C",symbol,Amber,542,332,38,43,true);
+        Label(g,"Start a new colony?",title,Light,590,329,452,46);
+        Label(g,"Your ants, tunnels and journal will be replaced.",demi,Light,552,387,502,29);
+        Label(g,"This cannot be undone. Local weather will turn off.",regular,Dim,552,417,502,27);
+        Label(g,"Your landscape, wallpaper and Eco settings will stay.",regular,Dim,552,444,502,27);
+        using(var bar=new Pen(Border))g.DrawLine(bar,552,492,1048,492);
+        Label(g,"Esc to cancel",small,Dim,552,512,130,48);
+        Button(g,"cancelReset","Cancel",702,512,152,48,true);
+        Hit("confirmReset",866,512,182,48);
+        Box(g,866,512,182,48,13,hover=="confirmReset"?Amber:Color.FromArgb(93,60,42));
+        Label(g,"Reset colony",demi,hover=="confirmReset"?Ink:Amber,866,512,182,48,true);
     }
     void EnvironmentPanel(Graphics g){
         var c=world;
@@ -241,7 +280,7 @@ internal sealed partial class Overlay : Form {
             Label(g,"Surface pace  "+(int)Math.Round(c.SurfacePace*100)+"%     ·     Saturation  "+(int)(c.Saturation*100)+"%",regular,Light,1167,524,368,26);
             Small(g,c.Rain?"Watch water follow the slope of the passages.":"The tunnels shelter workers from wind and cold.",1167,558,366);
             Small(g,c.Saturation>=.6?"Saturated soil raises the risk of flooding.":"Soil retains water between showers.",1167,578,366);
-            if(c.Local)Small(g,"Choose a preset to disconnect local weather.",1167,618,366);
+            Small(g,"Simulated weather works offline.",1167,618,366);
         }
         using(var bar=new Pen(Border))g.DrawLine(bar,1166,666,1539,666);
         Button(g,"eco",c.Eco?"Eco mode on":"Eco mode off",1166,687,180,41,c.Eco);
@@ -250,15 +289,17 @@ internal sealed partial class Overlay : Form {
     }
     void Places(Graphics g){
         if(consent){
-            Label(g,"Use your location once?",demi,Light,1166,409,375,33);
-            Small(g,"Antcol asks Windows for your location and rounds it",1166,455,372);
-            Small(g,"to two decimal places. This is saved locally and sent to",1166,478,372);
-            Small(g,"Open-Meteo for weather updates.",1166,501,372);
-            Button(g,"locate","Allow once",1166,546,180,40,true);
-            Button(g,"cancel","Cancel",1357,546,181,40);
+            Label(g,"Use local weather until you exit?",demi,Light,1166,407,375,33);
+            Small(g,"Antcol reads your Windows location once. It sends",1166,447,372);
+            Small(g,"coordinates rounded to two decimals to Open-Meteo",1166,469,372);
+            Small(g,"about every 15 minutes, even in the tray or on pause.",1166,491,372);
+            Small(g,"Choose Simulated or Exit Antcol to stop updates.",1166,520,372);
+            Small(g,"Antcol keeps your location in memory only.",1166,542,372);
+            Button(g,"locate","Use this session",1166,587,180,40,true);
+            Button(g,"cancel","Cancel",1357,587,181,40);
             return;
         }
-        Small(g,"Which location should the colony follow?",1166,403,375);
+        Small(g,"Search sends your text to Open-Meteo.",1166,403,375);
         Box(g,1166,434,245,42,11,Tile,true);
         Button(g,"search","Search",1421,434,117,42,true);
         if(options.Length>0){
@@ -268,14 +309,15 @@ internal sealed partial class Overlay : Form {
             Button(g,"position","My location",1338,488,200,39,false,"\uE707");
             var c=world;
             string time=c.Updated==0?"":new DateTime(c.Updated,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
-            string label=searching?"Searching …":lookup!=""?lookup:weather.Busy?"Updating weather …":
+            string label=RequestPending?"Searching …":lookup!=""?lookup:weather.Busy?"Updating weather …":
                 c.Local?(c.Stale?"Outdated  ·  ":"")+c.Place+"  ·  "+time:"Search for a town or use your location.";
             Label(g,label,regular,Light,1166,539,376,25);
             if(c.Local&&weather.Notice!="")Small(g,weather.Notice,1166,570,377);
         }
-        Small(g,"Open-Meteo receives your query or approximate location.",1166,601,375);
-        Label(g,"Weather data by Open-Meteo  ↗",small,Green,1166,624,368,27);
-        Hit("source",1166,625,234,25);
+        Small(g,"Pick a place to share coordinates with Open-Meteo",1166,596,375);
+        Small(g,"every ~15 min. Simulated or Exit Antcol stops this.",1166,616,375);
+        Label(g,"Weather by Open-Meteo  ↗    ·    Places by GeoNames",small,Green,1166,636,375,25);
+        Hit("source",1166,636,167,25);
     }
     void Journal(Graphics g){
         var c=world;
@@ -295,7 +337,7 @@ internal sealed partial class Overlay : Form {
         if(journal>0)Button(g,"newer","Newer",1166,718,121,38);
         if(journal+5<c.History.Count)Button(g,"older","Older",1416,718,121,38);
     }
-    internal void SetTool(string id){tool=id;InputState();}
+    internal void SetTool(string id){ResetPending=false;hits.Clear();ResetPlaces();tool=id;locationMode=world.Local;InputState();}
     string Target(PointF p){
         foreach(var pair in hits)if(pair.Value.Contains(p))return pair.Key;
         return "";
@@ -303,7 +345,7 @@ internal sealed partial class Overlay : Form {
     PointF Here(MouseEventArgs e){return new PointF(e.X*1600f/ClientSize.Width,e.Y*900f/ClientSize.Height);}
     protected override void OnMouseMove(MouseEventArgs e){
         mouse=Here(e);hover=Target(mouse);
-        Cursor=grabbed!=null?Cursors.SizeAll:hover!=""||OverIncident(mouse)?Cursors.Hand:tool=="food"?Cursors.Cross:Cursors.Default;
+        Cursor=grabbed!=null?Cursors.SizeAll:hover!=""||(!ResetPending&&OverIncident(mouse))?Cursors.Hand:tool=="food"?Cursors.Cross:Cursors.Default;
         if(grabbed!=null)Invalidate();
         base.OnMouseMove(e);
     }
@@ -312,18 +354,35 @@ internal sealed partial class Overlay : Form {
         if(e.Button!=MouseButtons.Left)return;
         var p=Here(e);
         string target=Target(p);
-        if(target=="" && BeginGesture(p))return;
+        if(target=="" && !ResetPending && BeginGesture(p))return;
         Choose(target,p.X,p.Y);
     }
     internal void Choose(string id,float x,float y){
         var c=world;
         until=0;
+        if(ResetPending){
+            if(id=="confirmReset"){
+                var fresh=ResetColony==null?null:ResetColony();
+                if(fresh==null)Info("Reset failed. Your current colony is still here.");
+                else{
+                    world=fresh;journal=0;locationMode=false;
+                    Info(Warning!=""?Warning:"New colony started. Choose Feed and click in the grass.");
+                }
+            }
+            ResetPending=false;hover="";hits.Clear();InputState();Invalidate();
+            return;
+        }
+        if(id=="confirmReset"||id=="cancelReset")return;
+        if(id=="reset"){
+            CancelGesture();SetTool("");ResetPending=true;hover="";Invalidate();return;
+        }
         if(id=="close"){LeaveView();return;}
-        if(id!="search"&&id!="locate"&&id!="source"){request++;searching=false;lookup="";}
+        if(id=="exit"){if(ExitAntcol!=null)ExitAntcol();return;}
+        if(id!="search"&&id!="locate"&&id!="source")CancelLookup();
         switch(id){
             case "envTop":case "env":case "food":case "log":
                 if(id=="envTop")id="env";
-                tool=tool==id?"":id;journal=0;consent=false;options=new Place[0];locationMode=c.Local;break;
+                ResetPlaces();tool=tool==id?"":id;journal=0;locationMode=c.Local;break;
             case "dismiss":tool="";break;
             case "wallpaper":
                 if(ToggleWallpaper!=null)ToggleWallpaper();
@@ -341,9 +400,12 @@ internal sealed partial class Overlay : Form {
                 Info("+1 hour  ·  "+(c.Workers.Count-workers).ToString("+0;-0;0")+" ants  ·  "+(c.Pellets-before)+" soil loads  ·  "+(c.Delivered-food)+" food delivered  ·  "+(c.Rooms-rooms)+" rooms added");
                 break;
             case "live":locationMode=true;consent=false;break;
-            case "sim":locationMode=false;consent=false;break;
-            case "stockholm":SelectPlace(new Place{name="Stockholm",latitude=59.33,longitude=18.07});break;
-            case "position":consent=true;break;
+            case "sim":
+                ResetPlaces();locationMode=false;
+                if(c.Local)weather.Offline(c,c.Weather);
+                break;
+            case "stockholm":if(CanSearch)SelectPlace(new Place{name="Stockholm",latitude=59.33,longitude=18.07});break;
+            case "position":if(CanSearch)consent=true;break;
             case "cancel":consent=false;break;
             case "locate":Locate();break;
             case "search":FindPlace();break;
@@ -364,33 +426,49 @@ internal sealed partial class Overlay : Form {
                 int i=id[id.Length-1]-'0';
                 if(id.StartsWith("biome"))c.Biome=i;
                 if(id.StartsWith("sky"))weather.Offline(c,(Sky)i);
-                if(id.StartsWith("pick")&&i<options.Length)SelectPlace(options[i]);
+                if(id.StartsWith("pick")&&CanSearch&&i<options.Length)SelectPlace(options[i]);
                 break;
         }
         InputState();Invalidate();
         if(Changed!=null)Changed();
     }
+    bool CanSearch {get{return tool=="env"&&locationMode&&!consent;}}
+    internal void CancelLookup(){
+        lookup="";
+        var old=lookupRequest;lookupRequest=null;
+        if(old!=null){old.Cancel();old.Dispose();}
+    }
+    void ResetPlaces(){
+        CancelLookup();consent=false;options=new Place[0];query.Clear();
+    }
+    void FinishLookup(CancellationToken cancel){
+        if(cancel.IsCancellationRequested)return;
+        lookupRequest.Dispose();lookupRequest=null;
+    }
     void SelectPlace(Place p){
-        lookup="";options=new Place[0];query.Clear();weather.Use(world,p);
+        query.Clear();options=new Place[0];lookup="";weather.Use(world,p);
     }
     async void FindPlace(){
+        if(!CanSearch)return;
+        CancelLookup();options=new Place[0];
         if(query.Text.Trim().Length<2){lookup="Enter at least two letters.";return;}
-        int token=++request;searching=true;options=new Place[0];
+        var cancel=(lookupRequest=new CancellationTokenSource()).Token;
         try{
-            var results=await WeatherService.Search(query.Text);
-            if(request!=token)return;
+            var results=await weather.Search(query.Text,cancel);
+            if(cancel.IsCancellationRequested)return;
             options=results;lookup=results.Length==0?"No matches. Try another location.":"";
-        }catch(Exception){if(request==token)lookup="Search failed. Try again.";}
-        finally{if(request==token)searching=false;}
+        }catch(Exception){if(!cancel.IsCancellationRequested)lookup="Search failed. Try again.";}
+        finally{FinishLookup(cancel);}
     }
     async void Locate(){
-        consent=false;searching=true;
-        int token=++request;
+        if(tool!="env"||!locationMode||!consent)return;
+        consent=false;CancelLookup();
+        var cancel=(lookupRequest=new CancellationTokenSource()).Token;
         try{
-            Place result=await WeatherService.Locate();
-            if(token==request){SelectPlace(result);if(Changed!=null)Changed();}
-        }catch(Exception){if(token==request)lookup="Location unavailable. Search for a town.";}
-        finally{if(request==token)searching=false;}
+            Place result=await weather.Locate(cancel);
+            if(!cancel.IsCancellationRequested){SelectPlace(result);if(Changed!=null)Changed();}
+        }catch(Exception){if(!cancel.IsCancellationRequested)lookup="Location unavailable. Search for a town.";}
+        finally{FinishLookup(cancel);}
     }
 }
 }

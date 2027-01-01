@@ -27,7 +27,11 @@ Click the pale green ant near the clock to reopen Antcol. It may be under the hi
 | **Drag** | Pull a leaf, branch or rock clear, or drag an intruder away. A live intruder driven off leaves no food. |
 | **Habitat** | Choose meadow, woodland or dunes. Pick simulated weather or a town. Switch eco mode or pause the colony. |
 | **Journal** | Check excavation, food, moisture, recent losses and repairs. |
-| **Esc** | Hide the controls. Deliveries and excavations continue in the same colony. |
+| **Reset colony** | Start over with 24 workers and five rooms. Select **Reset colony** again to replace your ants, tunnels and journal. This cannot be undone. **Cancel** or **Esc** keeps the current colony. |
+| **Exit Antcol** | Save and quit the simulation. The same command is available from the tray icon. |
+| **Esc** | Hide the controls. Deliveries and excavations continue in the same colony. If the reset dialog is open, Esc cancels the reset instead. |
+
+A reset keeps the landscape, wallpaper and Eco settings. It turns off local weather and clears the previous recovery copy. Older exported saves are separate. To update an older nest, exit the old version and open the new one. Its tunnels will curve around the mapped stones automatically.
 
 Use `.\Antcol.exe --background` to start quietly with your saved wallpaper choice. Launching the executable again or using `--open` shows the controls. To stop a running copy before rebuilding, run `.\Antcol.exe --exit` and wait for the ant icon to disappear. Only one instance runs per Windows session.
 
@@ -49,9 +53,9 @@ Use `.\Antcol.exe --background` to start quietly with your saved wallpaper choic
 
 ## Weather and privacy
 
-Simulated weather is the default and works offline. Under **Habitat → Local weather**, search for a place, choose Stockholm, or use **My location**. The location button explains what will be shared before it requests a single reading from Windows. You can always type a town instead.
+Every launch starts with simulated weather and works offline. Under **Habitat → Local weather**, search for a town, choose Stockholm, or select **My location → Use this session**. Only this last option requests a location reading from Windows.
 
-Search terms go to the [Open-Meteo geocoding service](https://open-meteo.com/en/docs/geocoding-api). A weather request sends latitude and longitude rounded to two decimal places. Updates run about every 15 minutes. A star beside the temperature flags stale weather. Selecting a simulated preset clears the active location and stops further weather requests. The preceding local backup may retain the prior selection.
+Search terms go to the [Open-Meteo geocoding service](https://open-meteo.com/en/docs/geocoding-api). A weather request sends latitude and longitude rounded to two decimal places. Updates run about every 15 minutes and can continue while paused or hidden. Select **Habitat → Simulated** to clear the active location and stop updates. New saves omit location and consent. The app ignores these fields in older saves and recovery files, which may still contain them.
 
 Weather data comes from [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Antcol converts the model data to game conditions. Actual conditions may vary. Check the [service terms](https://open-meteo.com/en/terms) before commercial deployment.
 

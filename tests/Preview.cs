@@ -14,7 +14,12 @@ internal static class Preview {
                 ui.SetTool(tool);ui.Render(g,b.Size);b.Save("artifacts/overlay-"+tool+".png",ImageFormat.Png);
                 if(tool=="")b.Save("artifacts/preview.jpg",ImageFormat.Jpeg);
             }
-            ui.SetTool("env");ui.Choose("live",0,0);ui.Choose("position",0,0);ui.Render(g,b.Size);
+            ui.Choose("reset",0,0);ui.Render(g,b.Size);
+            b.Save("artifacts/reset.png",ImageFormat.Png);
+            ui.Choose("cancelReset",0,0);
+            ui.SetTool("env");ui.Choose("live",0,0);ui.Render(g,b.Size);
+            b.Save("artifacts/local-weather.png",ImageFormat.Png);
+            ui.Choose("position",0,0);ui.Render(g,b.Size);
             b.Save("artifacts/consent.png",ImageFormat.Png);
         }
         var night=Colony.Create(71);night.Time=16*3600;night.Rooms=12;

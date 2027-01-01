@@ -57,17 +57,20 @@ internal sealed class DesktopApp : ApplicationContext {
     readonly NotifyIcon tray=new NotifyIcon();
     readonly ContextMenuStrip menu=new ContextMenuStrip();
     readonly ToolStripMenuItem pause,wallpaper;
-    internal readonly Colony World;
+    internal Colony World {get;private set;}
     internal readonly Scene View=new Scene();
     internal readonly DesktopSurface Wall=new DesktopSurface();
-    internal readonly WeatherService Weather=new WeatherService();
+    internal readonly WeatherService Weather;
     internal Overlay Game;
     double then,check,nextSave,retry,coveredSince,frameAt,checkShell,lastActive;
     bool covered,closing,released,awaitingFocus;
     IntPtr focus;
-    internal DesktopApp(Storage store,EventWaitHandle open,EventWaitHandle stop){
-        storage=store;show=open;exit=stop;
-        World=storage.Load();
+    // Loading a colony by itself has no shell, timer or tray side effects.
+    internal DesktopApp(Storage store,WeatherService weather){
+        storage=store;Weather=weather;World=storage.Load();
+    }
+    internal DesktopApp(Storage store,EventWaitHandle open,EventWaitHandle stop):this(store,new WeatherService()){
+        show=open;exit=stop;
         Wall.Draw=g=>{Rectangle bounds=Wall.Area;View.Draw(g,World,bounds.Size);};
         EnsureHost();
         menu.ShowImageMargin=false;
@@ -117,15 +120,38 @@ internal sealed class DesktopApp : ApplicationContext {
         if(active!=IntPtr.Zero&&name!="Shell_TrayWnd"&&name!="NotifyIconOverflowWindow"&&name!="TopLevelWindowForOverflowXamlIsland"&&name!="Progman"&&name!="WorkerW"&&
            !name.StartsWith("WindowsForms10.")&&!menu.Visible)focus=active;
     }
-    internal void Play(string tool){
-        if(!Playing)TrackFocus();
+    internal Overlay GetGame(){
         if(Game==null){
             Game=new Overlay(World,View,Weather);
             Game.ToggleWallpaper=ToggleWallpaper;
+            Game.ExitAntcol=Stop;
+            Game.ResetColony=ResetColony;
             Game.Changed=()=>{nextSave=Shell.AwakeSeconds+1;};
             Game.Hidden=()=>{Save();check=0;Wall.Refresh();};
         }
         UpdateDisplayStatus();
+        return Game;
+    }
+    Colony ResetColony(){
+        if(closing)return null;
+        uint seed;
+        do{seed=(uint)Guid.NewGuid().GetHashCode();}while(seed==0||seed==World.LayoutSeed);
+        var fresh=Colony.Create(seed,World.Biome);
+        fresh.WallpaperDisabled=World.WallpaperDisabled;
+        fresh.Eco=World.Eco;
+        // Swap only after saving, so a failed write leaves a playable colony.
+        if(!storage.Save(fresh,reset:true)){UpdateDisplayStatus();return null;}
+        Weather.Offline(World,World.Weather);
+        World=fresh;
+        View.Release();
+        then=Shell.AwakeSeconds;nextSave=then+60;
+        check=frameAt=0;released=false;
+        UpdateDisplayStatus();Wall.Refresh();
+        return fresh;
+    }
+    internal void Play(string tool){
+        if(!Playing)TrackFocus();
+        GetGame();
         if(!Game.Visible)Game.Open(tool,focus);
         else {
             Game.SetTool(tool);
@@ -154,7 +180,7 @@ internal sealed class DesktopApp : ApplicationContext {
         if(!Playing&&Game!=null){
             Game.Dispose();Game=null;BufferedGraphicsManager.Current.Invalidate();
         }
-        if(dt>0&&dt<15)World.Step(dt);
+        if(dt>0&&dt<15&&!(Playing&&Game.ResetPending))World.Step(dt);
         if(now>=nextSave)Save();
         if(now>=checkShell){
             if(!World.WallpaperDisabled&&!Wall.Attached&&now>=retry)EnsureHost();
@@ -197,11 +223,14 @@ internal sealed class DesktopApp : ApplicationContext {
     }
     internal void Stop(){
         if(closing)return;
-        closing=true;timer.Stop();Save();ExitThread();
+        closing=true;timer.Stop();
+        if(Game!=null)Game.CancelLookup();
+        if(World.Local)Weather.Offline(World,World.Weather);
+        Save();ExitThread();
     }
     protected override void Dispose(bool disposing){
         if(disposing){
-            SystemEvents.SessionEnding-=Ending;
+            if(show!=null)SystemEvents.SessionEnding-=Ending;
             timer.Stop();timer.Dispose();
             tray.Visible=false;
             Icon icon=tray.Icon;tray.Dispose();if(icon!=null)icon.Dispose();

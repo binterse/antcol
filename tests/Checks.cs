@@ -237,9 +237,10 @@ internal static partial class Checks {
         Check(crashes>0&&postCrash>=1&&postCrash<=10,"Rare disasters can reduce the nest to a handful of survivors");
     }
     static void Weather(){
-        var places=WeatherService.Search("Stockholm").GetAwaiter().GetResult();
+        var weather=new WeatherService();
+        var places=weather.Search("Stockholm",CancellationToken.None).GetAwaiter().GetResult();
         Check(places.Length>0&&places[0].name=="Stockholm","Geocoding with English labels");
-        var data=WeatherService.Current(59.33,18.07).GetAwaiter().GetResult();
+        var data=weather.Current(59.33,18.07,CancellationToken.None).GetAwaiter().GetResult();
         Check(data.temperature_2m> -60&&data.temperature_2m<60,"Live Stockholm forecast");
         Console.WriteLine("Stockholm: {0}, {1} C",data.SkyType(),data.temperature_2m);
     }
@@ -308,6 +309,8 @@ internal static partial class Checks {
         try{
             if(Array.IndexOf(args,"weather=True")>=0)Weather();
             Application.EnableVisualStyles();
+            if(Array.IndexOf(args,"privacy")>=0||Array.IndexOf(args,"test=True")>=0)WeatherPrivacy();
+            if(Array.IndexOf(args,"reset")>=0||Array.IndexOf(args,"test=True")>=0)ResetChecks();
             if(Array.IndexOf(args,"patrol")>=0||Array.IndexOf(args,"test=True")>=0)ColonyLife();
             foreach(var arg in args)if(arg.StartsWith("week="))ButtonWeek(arg.Substring(5));
             if(Array.IndexOf(args,"preview=True")>=0)Preview.Export();

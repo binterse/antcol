@@ -35,7 +35,6 @@ internal sealed class Storage {
             c.PrepareNursery();
             // Old saves can still have up to 72 hours left on the former timer.
             c.Quiet=Math.Min(c.Quiet,Colony.Cooldown);
-            if(c.Local)c.Stale=true;
             return c;
         }
     }
@@ -56,16 +55,24 @@ internal sealed class Storage {
         }
         return Colony.Create((uint)Guid.NewGuid().GetHashCode());
     }
-    internal bool Save(Colony c){
+    internal bool Save(Colony c,bool reset=false){
         try{
             using(var fs=new FileStream(file+".tmp",FileMode.Create,FileAccess.Write,FileShare.None)){
                 new DataContractJsonSerializer(typeof(Colony)).WriteObject(fs,c);
                 fs.Flush(true);
             }
-            if(File.Exists(file))File.Replace(file+".tmp",file,backupOnly?null:file+".bak",true);
+            if(File.Exists(file))File.Replace(file+".tmp",file,reset||backupOnly?null:file+".bak",true);
             else File.Move(file+".tmp",file);
-            backupOnly=false;Status="";return true;
         }catch(Exception){Status="Could not save your colony. Check free disk space.";return false;}
+        backupOnly=false;Status="";
+        // The new primary is committed. Never rotate the discarded colony
+        // into recovery or bring it back if the new save becomes unreadable.
+        if(reset){
+            try{File.Delete(file+".bak");}
+            catch(IOException){Status="New colony saved. Old recovery file is in use.";}
+            catch(UnauthorizedAccessException){Status="New colony saved. Old recovery file is protected.";}
+        }
+        return true;
     }
 }
 }

@@ -49,11 +49,14 @@ public partial class Colony {
     public Sky Weather;
     public int Temperature=21;
     public double Wind=2;
-    public bool Night,Local,Paused,Eco=true,Stale;
+    public bool Paused,Eco=true;
     public bool WallpaperDisabled;
-    public string Place="";
-    public double Lat,Lon;
-    public long Updated;
+    // The implicit JSON contract only includes public members. A save (or a
+    // legacy backup) must never be able to grant permission to go online.
+    internal bool Night,Local,Stale;
+    internal string Place="";
+    internal double Lat,Lon;
+    internal long Updated;
     public uint Seed=234087;
     public uint LayoutSeed;
     public int LayoutVersion;
@@ -82,12 +85,12 @@ public partial class Colony {
     }
     internal int Roll(int n){return (int)(Rand()*n);}
     internal static double Unit(double v){return Math.Max(0,Math.Min(1,v));}
-    internal static Colony Create(uint seed){
-        var c=new Colony{Seed=seed==0?1:seed};
+    internal static Colony Create(uint seed,int biome=0){
+        var c=new Colony{Seed=seed==0?1:seed,Biome=biome};
         c.LayoutSeed=c.Seed;c.LayoutVersion=1;
         c.PrepareMap();
         c.PrepareNursery();
-        c.Log("The queen has settled beneath the meadow.");
+        c.Log("The queen has settled beneath the "+Biomes[c.Biome].ToLowerInvariant()+".");
         for(int i=0;i<24;i++){
             var w=c.Hatch();
             w.Route=w.Goal=i%5;w.D=w.End*(.06+.94*c.Rand());
